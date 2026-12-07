@@ -34,6 +34,7 @@ func main() {
 		flagPreview    string
 		flagNoShorts   bool
 		flagShowShorts bool
+		flagDoctor     bool
 		flagVersion    bool
 	)
 
@@ -47,11 +48,26 @@ func main() {
 	flag.StringVar(&flagPreview, "preview", "", "thumbnail protocol (auto, kitty, ansi, sixel, iterm2, none)")
 	flag.BoolVar(&flagNoShorts, "no-shorts", false, "hide YouTube Shorts")
 	flag.BoolVar(&flagShowShorts, "shorts", false, "show YouTube Shorts")
+	flag.BoolVar(&flagDoctor, "doctor", false, "check dependencies, terminal preview support, and paths")
 	flag.BoolVar(&flagVersion, "version", false, "print version and config/data paths")
 	flag.Parse()
 
 	if flagVersion {
 		fmt.Printf("ytc %s\nconfig: %s\ndata:   %s\ncache:  %s\n", version, config.ConfigPath(), config.DataDir(), config.CacheDir())
+		return
+	}
+
+	if flagDoctor {
+		cfg, _ := config.Load()
+		if flagPreview != "" {
+			cfg.PreviewProtocol = flagPreview
+		}
+		if flagLang != "" {
+			cfg.Language = flagLang
+		}
+		if err := provider.RunDoctor(os.Stdout, cfg); err != nil {
+			os.Exit(1)
+		}
 		return
 	}
 

@@ -1,13 +1,24 @@
+<div align="center">
+
 # ytc
 
+**Fast terminal YouTube client — Go TUI + Rust core in a single binary.**
+
+[![Release](https://img.shields.io/github/v/release/Arerii7/ytc?style=flat-square&color=f38ba8)](https://github.com/Arerii7/ytc/releases)
 [![Go + Rust](https://img.shields.io/badge/Go_%2B_Rust-single_binary-00ADD8?style=flat-square&logo=go&logoColor=white)](#architecture)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f5a97f.svg?style=flat-square)](LICENSE)
 
 **English** | [Русский](README.ru.md)
 
-A fast, compact terminal YouTube client combining the quick CLI ergonomics of `ani-cli` with a full-featured Bubble Tea TUI — compiled into a single self-contained binary powered by **Go + Rust**.
+[Features](#features) · [Install](#installation) · [Usage](#usage) · [Terminals](#terminal-preview-support) · [Keybindings](#keybindings) · [FAQ](#faq)
+
+<br>
 
 ![ytc preview in Ghostty](screenshots/preview.png)
+
+</div>
+
+---
 
 ## Features
 
@@ -18,33 +29,49 @@ A fast, compact terminal YouTube client combining the quick CLI ergonomics of `a
 * **Local RSS subscriptions** — parallel Rust XML fetcher for YouTube channel RSS feeds (no Google account or API key required).
 * **SQLite persistence** — watch history with saved timestamps, bookmarks, and local subscriptions.
 * **Background downloads** — download video or audio via `yt-dlp` with live progress tracking in the TUI.
-* **`ani-cli`-style quick modes** — instant search, direct URL playback, audio-only mode, and one-command resume (`ytc -c`).
+* **`ani-cli`-style quick modes & `--doctor`** — instant search, direct URL playback, audio-only mode, one-command resume (`ytc -c`), and built-in system diagnostics (`ytc --doctor`).
 
-## Architecture
+## Installation
 
-`ytc` links a Rust static library (`libytcore.a`) directly into the Go binary via `cgo`, producing a single standalone executable:
+### 1. Runtime Dependencies
 
-* **Rust (`rust/ytcore`)** — performance- and parsing-critical core: YouTube InnerTube search, parallel RSS feed parser, SponsorBlock client, and thumbnail decoding/resizing/rendering (`image`, `ureq`, `quick-xml`).
-* **Go (`cmd/ytc`, `internal/...`)** — CLI flags, Bubble Tea / Lip Gloss TUI, event-driven `mpv` JSON IPC controller, pure-Go SQLite storage, TOML config, and `yt-dlp` integration.
+Required: `mpv`, `yt-dlp`. Recommended: `deno` (for YouTube JS challenges) and `ffmpeg` (for muxing 1080p+ downloads).
 
-## Dependencies
-
-* **Runtime:** `mpv`, `yt-dlp`, `deno` (for YouTube JS challenges), and `ffmpeg` (for muxing 1080p+ downloads)
-* **Build:** `go`, `rust` (`cargo`), `gcc` (and `binutils`/`objcopy` on Linux)
-* **Platforms:** Linux and macOS
-
-On Arch Linux:
 ```bash
-sudo pacman -S --needed go rust mpv yt-dlp ffmpeg deno
+# Arch Linux
+sudo pacman -S --needed mpv yt-dlp ffmpeg deno
 ```
 
-## Build & Install
+### 2. Quick Install (Linux x86_64 pre-built binary)
 
 ```bash
+mkdir -p ~/.local/bin
+curl -fL "https://github.com/Arerii7/ytc/releases/latest/download/ytc-linux-amd64" -o ~/.local/bin/ytc
+chmod +x ~/.local/bin/ytc
+ytc --doctor
+```
+
+### 3. Build from Source (Linux & macOS)
+
+Build dependencies: `go`, `rust` (`cargo`), `gcc` (plus `binutils`/`objcopy` on Linux).
+
+```bash
+git clone https://github.com/Arerii7/ytc.git
+cd ytc
 make build      # builds Rust libytcore.a and links single ./ytc binary
 make test       # runs both Rust and Go test suites
 make install    # installs to ~/.local/bin/ytc
 ```
+
+## Terminal Preview Support
+
+| Terminal | Default (`auto`) | Quality | Notes |
+| :--- | :--- | :--- | :--- |
+| **Ghostty** | Kitty `U=1` | HD native pixels | Works out of the box |
+| **Kitty** | Kitty `U=1` | HD native pixels | Works out of the box |
+| **WezTerm / Foot / Konsole** | ANSI half-blocks | Blocky / Sixel | Try `--preview sixel` or switch to Ghostty/Kitty for HD |
+| **iTerm2** | iTerm2 inline | HD native pixels | Auto-detected on macOS |
+| **Alacritty / tmux / SSH** | ANSI half-blocks | Truecolor blocks | Safe everywhere; `--preview none` disables thumbnails |
 
 ## Usage
 
@@ -56,6 +83,7 @@ ytc -a "lofi hip hop"        # start in audio-only mode
 ytc -q 720 "rust tutorial"   # override video quality (best, 1080, 720, 480, 360)
 ytc -c                       # continue last watched video from saved timestamp
 ytc "https://youtu.be/..."   # play a direct URL (YouTube or any yt-dlp site)
+ytc --doctor                 # verify dependencies and terminal preview support
 ```
 
 ### CLI Flags
@@ -71,9 +99,10 @@ ytc "https://youtu.be/..."   # play a direct URL (YouTube or any yt-dlp site)
 | `--preview <proto>` | Thumbnail protocol (`auto`, `kitty`, `ansi`, `sixel`, `iterm2`, `none`) |
 | `--cookies <browser>` | Pass browser cookies to `yt-dlp` (e.g. `firefox`, `chromium`) |
 | `--proxy <url>` | HTTP/SOCKS proxy URL |
+| `--doctor` | Check dependencies, terminal preview support, and paths |
 | `--version` | Show version and config/data/cache paths |
 
-### Keybindings
+## Keybindings
 
 | Key | Action |
 | :--- | :--- |
@@ -119,6 +148,45 @@ extra_mpv_args = []
 ```
 
 Data and caches are stored in `~/.local/share/ytc/ytc.db` and `~/.cache/ytc/thumbs/`.
+
+## Architecture
+
+`ytc` links a Rust static library (`libytcore.a`) directly into the Go binary via `cgo`, producing a single standalone executable:
+
+* **Rust (`rust/ytcore`)** — performance- and parsing-critical core: YouTube InnerTube search, parallel RSS feed parser, SponsorBlock client, and thumbnail decoding/resizing/rendering (`image`, `ureq`, `quick-xml`).
+* **Go (`cmd/ytc`, `internal/...`)** — CLI flags, Bubble Tea / Lip Gloss TUI, event-driven `mpv` JSON IPC controller, pure-Go SQLite storage, TOML config, and `yt-dlp` integration.
+
+## FAQ
+
+<details>
+<summary><b>Video fails to open or closes right away?</b></summary>
+
+1. Run `ytc --doctor` to verify `mpv`, `yt-dlp`, and `deno` are installed.
+2. Make sure `yt-dlp` is up to date — YouTube changes stream extraction frequently (`yt-dlp -U` or update via your package manager).
+3. If `mpv` hits an error, `ytc` prints the exact reason in the bottom status bar.
+
+</details>
+
+<details>
+<summary><b>Thumbnails look blocky / pixelated?</b></summary>
+
+Your terminal is using the universal ANSI half-block fallback. For razor-sharp HD thumbnails inside the TUI, run `ytc` in **Ghostty** or **Kitty** (auto-detected via Kitty Graphics Protocol `U=1`), or check `ytc --doctor`.
+
+</details>
+
+<details>
+<summary><b>How do I watch age-restricted videos or bypass bot checks?</b></summary>
+
+Pass browser cookies with `ytc --cookies firefox` (or set `cookies_from_browser = "firefox"` in `~/.config/ytc/config.toml`).
+
+</details>
+
+<details>
+<summary><b>How do subscriptions work without a Google account?</b></summary>
+
+Press `S` on any video to subscribe locally in SQLite. The `2:Feed` tab fetches official YouTube channel RSS feeds in parallel using Rust — instant, private, and requires no API keys.
+
+</details>
 
 ## License
 

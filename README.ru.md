@@ -1,13 +1,24 @@
+<div align="center">
+
 # ytc
 
+**Быстрый терминальный клиент для YouTube — Go TUI + Rust-ядро в одном бинарнике.**
+
+[![Release](https://img.shields.io/github/v/release/Arerii7/ytc?style=flat-square&color=f38ba8)](https://github.com/Arerii7/ytc/releases)
 [![Go + Rust](https://img.shields.io/badge/Go_%2B_Rust-single_binary-00ADD8?style=flat-square&logo=go&logoColor=white)](#архитектура)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f5a97f.svg?style=flat-square)](LICENSE)
 
 [English](README.md) | **Русский**
 
-Быстрый и компактный терминальный клиент для YouTube, объединяющий удобный CLI-режим в духе `ani-cli` и полноценный Bubble Tea TUI — один автономный бинарник на базе **Go + Rust**.
+[Возможности](#возможности) · [Установка](#установка) · [Использование](#использование) · [Терминалы](#поддержка-превью-в-терминалах) · [Клавиши](#горячие-клавиши) · [FAQ](#faq)
+
+<br>
 
 ![Скриншот ytc в Ghostty](screenshots/preview.png)
+
+</div>
+
+---
 
 ## Возможности
 
@@ -18,33 +29,49 @@
 * **Локальные RSS-подписки** — параллельный опрос RSS-лент каналов YouTube на Rust без аккаунта Google и API-ключей.
 * **Локальная БД SQLite** — история просмотров с точными таймкодами, закладки и подписки.
 * **Фоновый менеджер загрузок** — скачивание видео и аудио через `yt-dlp` с прогрессом в реальном времени.
-* **Быстрые режимы в стиле `ani-cli`** — мгновенный поиск из аргументов, воспроизведение прямых ссылок, аудио-режим и продолжение последнего ролика (`ytc -c`).
+* **Быстрые режимы в стиле `ani-cli` и `--doctor`** — мгновенный поиск из аргументов, прямые ссылки, аудио-режим, продолжение последнего ролика (`ytc -c`) и встроенная диагностика системы (`ytc --doctor`).
 
-## Архитектура
+## Установка
 
-Rust-модуль компилируется в статическую библиотеку (`libytcore.a`) и линкуется прямо в Go-бинарник через `cgo`, давая на выходе один исполняемый файл:
+### 1. Зависимости для работы
 
-* **Rust (`rust/ytcore`)** — критичное к скорости и парсингу ядро: поиск по YouTube InnerTube, параллельный парсер RSS-лент, клиент SponsorBlock и декодирование/масштабирование/рендер обложек (`image`, `ureq`, `quick-xml`).
-* **Go (`cmd/ytc`, `internal/...`)** — CLI-флаги, TUI на Bubble Tea / Lip Gloss, событийный контроллер `mpv` по JSON IPC, SQLite-хранилище, TOML-конфиг и интеграция с `yt-dlp`.
+Обязательно: `mpv`, `yt-dlp`. Рекомендуется: `deno` (для JS-челленджей YouTube) и `ffmpeg` (для склейки скачанных видео 1080p+).
 
-## Зависимости
-
-* **Для работы:** `mpv`, `yt-dlp`, `deno` (для JS-челленджей YouTube) и `ffmpeg` (для склейки скачанных видео 1080p+)
-* **Для сборки:** `go`, `rust` (`cargo`), `gcc` (на Linux также `binutils`/`objcopy`)
-* **Платформы:** Linux и macOS
-
-На Arch Linux:
 ```bash
-sudo pacman -S --needed go rust mpv yt-dlp ffmpeg deno
+# Arch Linux
+sudo pacman -S --needed mpv yt-dlp ffmpeg deno
 ```
 
-## Сборка и установка
+### 2. Быстрая установка (готовый бинарник для Linux x86_64)
 
 ```bash
+mkdir -p ~/.local/bin
+curl -fL "https://github.com/Arerii7/ytc/releases/latest/download/ytc-linux-amd64" -o ~/.local/bin/ytc
+chmod +x ~/.local/bin/ytc
+ytc --doctor
+```
+
+### 3. Сборка из исходников (Linux и macOS)
+
+Зависимости для сборки: `go`, `rust` (`cargo`), `gcc` (на Linux также `binutils`/`objcopy`).
+
+```bash
+git clone https://github.com/Arerii7/ytc.git
+cd ytc
 make build      # собирает Rust libytcore.a и единый бинарник ./ytc
 make test       # запускает тесты Rust и Go
 make install    # устанавливает в ~/.local/bin/ytc
 ```
+
+## Поддержка превью в терминалах
+
+| Терминал | Режим `auto` | Качество | Примечание |
+| :--- | :--- | :--- | :--- |
+| **Ghostty** | Kitty `U=1` | HD пиксели | Работает из коробки |
+| **Kitty** | Kitty `U=1` | HD пиксели | Работает из коробки |
+| **WezTerm / Foot / Konsole** | ANSI half-blocks | Блоки / Sixel | Попробуй `--preview sixel` или Ghostty/Kitty для HD |
+| **iTerm2** | iTerm2 inline | HD пиксели | Определяется автоматически на macOS |
+| **Alacritty / tmux / SSH** | ANSI half-blocks | Truecolor-блоки | Работает везде; `--preview none` отключает обложки |
 
 ## Использование
 
@@ -56,6 +83,7 @@ ytc -a "lofi hip hop"        # запуск в режиме только ауд�
 ytc -q 720 "rust tutorial"   # задать качество видео (best, 1080, 720, 480, 360)
 ytc -c                       # продолжить последнее видео с сохранённого места
 ytc "https://youtu.be/..."   # сразу воспроизвести ссылку (YouTube и сайты yt-dlp)
+ytc --doctor                 # проверить зависимости и поддержку превью
 ```
 
 ### Флаги CLI
@@ -71,9 +99,10 @@ ytc "https://youtu.be/..."   # сразу воспроизвести ссылк�
 | `--preview <протокол>` | Протокол превью (`auto`, `kitty`, `ansi`, `sixel`, `iterm2`, `none`) |
 | `--cookies <браузер>` | Передать cookies из браузера в `yt-dlp` (например, `firefox`, `chromium`) |
 | `--proxy <url>` | HTTP/SOCKS прокси |
+| `--doctor` | Проверить зависимости, поддержку превью и пути конфига/БД |
 | `--version` | Показать версию и пути конфига/БД/кэша |
 
-### Горячие клавиши
+## Горячие клавиши
 
 | Клавиша | Действие |
 | :--- | :--- |
@@ -119,6 +148,45 @@ extra_mpv_args = []
 ```
 
 База данных и кэш обложек хранятся в `~/.local/share/ytc/ytc.db` и `~/.cache/ytc/thumbs/`.
+
+## Архитектура
+
+Rust-модуль компилируется в статическую библиотеку (`libytcore.a`) и линкуется прямо в Go-бинарник через `cgo`, давая на выходе один исполняемый файл:
+
+* **Rust (`rust/ytcore`)** — критичное к скорости и парсингу ядро: поиск по YouTube InnerTube, параллельный парсер RSS-лент, клиент SponsorBlock и декодирование/масштабирование/рендер обложек (`image`, `ureq`, `quick-xml`).
+* **Go (`cmd/ytc`, `internal/...`)** — CLI-флаги, TUI на Bubble Tea / Lip Gloss, событийный контроллер `mpv` по JSON IPC, SQLite-хранилище, TOML-конфиг и интеграция с `yt-dlp`.
+
+## FAQ
+
+<details>
+<summary><b>Видео не открывается или сразу закрывается?</b></summary>
+
+1. Запусти `ytc --doctor`, чтобы проверить `mpv`, `yt-dlp` и `deno`.
+2. Обнови `yt-dlp` до последней версии — YouTube регулярно меняет формат потоков.
+3. При ошибке `mpv` точная причина выводится в нижней статусной строке TUI.
+
+</details>
+
+<details>
+<summary><b>Обложки выглядят пиксельными (квадратиками)?</b></summary>
+
+Твой терминал использует универсальный ANSI-режим. Для чётких HD-обложек прямо внутри TUI запускай `ytc` в **Ghostty** или **Kitty** (определяются автоматически через Kitty Graphics Protocol `U=1`) — проверить можно через `ytc --doctor`.
+
+</details>
+
+<details>
+<summary><b>Как смотреть видео 18+ или обойти проверку «подтвердите, что вы не бот»?</b></summary>
+
+Передай cookies из браузера: `ytc --cookies firefox` (или пропиши `cookies_from_browser = "firefox"` в `~/.config/ytc/config.toml`).
+
+</details>
+
+<details>
+<summary><b>Как работают подписки без входа в Google?</b></summary>
+
+Нажми `S` на любом ролике — канал сохранится в локальной SQLite. Вкладка `2:Feed` параллельно опрашивает официальные RSS-ленты каналов на Rust: быстро, приватно и без API-ключей.
+
+</details>
 
 ## Лицензия
 
