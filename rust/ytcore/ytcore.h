@@ -1,0 +1,28 @@
+#ifndef YTCORE_H
+#define YTCORE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+char *ytcore_search(const char *query, const char *filter, int32_t limit, int32_t hide_shorts, const char *proxy);
+char *ytcore_fetch_rss(const char *channel_ids_json, const char *proxy);
+char *ytcore_sponsorblock(const char *video_id, const char *categories_json, const char *proxy);
+char *ytcore_render_preview(
+    const char *url,
+    const char *cache_key,
+    const char *cache_dir,
+    uint32_t width,
+    uint32_t height,
+    const char *protocol,
+    const char *proxy
+);
+void ytcore_free_string(char *ptr);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // YTCORE_H

@@ -1,0 +1,819 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/Arerii7/ytc/internal/config"
+	"github.com/Arerii7/ytc/internal/core"
+	"github.com/Arerii7/ytc/internal/models"
+	"github.com/Arerii7/ytc/internal/player"
+	"github.com/Arerii7/ytc/internal/provider"
+	"github.com/Arerii7/ytc/internal/storage"
+)
+
+type Tab int
+
+const (
+	TabSearch Tab = iota
+	TabFeed
+	TabHistory
+	TabBookmarks
+	TabQueue
+	TabDownloads
+)
+
+var tabNames = []string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads"}
+var searchFilters = []string{"relevance", "date", "views", "long", "medium", "short"}
+
+type Options struct {
+	InitialQuery string
+	InitialTab   Tab
+}
+
+type searchDoneMsg struct {
+	items   []models.VideoItem
+	backend string
+	err     error
+}
+
+type feedDoneMsg struct {
+	items []models.VideoItem
+	err   error
+}
+
+type channelDoneMsg struct {
+	channel string
+	items   []models.VideoItem
+	err     error
+}
+
+type previewDoneMsg struct {
+	videoID  string
+	transmit string
+	art      string
+}
+
+type previewDebounceMsg struct {
+	seq int
+}
+
+type playerTickMsg time.Time
+
+type downloadUpdateMsg struct {
+	id       string
+	status   models.DownloadStatus
+	progress float64
+	path     string
+	err      string
+}
+
+type Model struct {
+	cfg      config.Config
+	str      uiStrings
+	store    *storage.Store
+	prov     *provider.Provider
+	ctrl     *player.Controller
+	cacheDir string
+
+	width  int
+	height int
+
+	tab        Tab
+	searchMode bool
+	showHelp   bool
+	audioOnly  bool
+	hideShorts bool
+	filterIdx  int
+
+	input   textinput.Model
+	spinner spinner.Model
+	loading bool
+	status  string
+
+	// Tab data + cursors
+	searchItems []models.VideoItem
+	feedItems   []models.VideoItem
+	histEntries []models.HistoryEntry
+	bookmarks   []models.VideoItem
+	queueItems  []models.VideoItem
+	downloads   []models.DownloadTask
+	dlMu        sync.Mutex
+	dlUpdates   chan downloadUpdateMsg
+
+	cursors [6]int
+	offsets [6]int
+
+	// Preview cache in memory
+	previews       map[string]string
+	previewPending string
+	previewSeq     int
+
+	playerState   models.PlayerState
+	lastPlayerErr string
+	usedKitty     bool
+	initQuery     string
+}
+
+func NewModel(cfg config.Config, store *storage.Store, prov *provider.Provider, ctrl *player.Controller, opts Options) *Model {
+	str := getStrings(config.ResolveLanguage(cfg.Language))
+
+	ti := textinput.New()
+	ti.Placeholder = str.searchHint
+	ti.CharLimit = 200
+	ti.Width = 50
+	if opts.InitialQuery != "" {
+		ti.SetValue(opts.InitialQuery)
+	}
+
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+
+	m := &Model{
+		cfg:        cfg,
+		str:        str,
+		store:      store,
+		prov:       prov,
+		ctrl:       ctrl,
+		cacheDir:   filepath.Join(config.CacheDir(), "thumbs"),
+		tab:        opts.InitialTab,
+		audioOnly:  cfg.AudioOnly,
+		hideShorts: cfg.HideShorts,
+		input:      ti,
+		spinner:    sp,
+		previews:   make(map[string]string),
+		dlUpdates:  make(chan downloadUpdateMsg, 32),
+		initQuery:  opts.InitialQuery,
+		status:     str.startupStatus,
+	}
+
+	m.reloadLocalTabs()
+	return m
+}
+
+func (m *Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{
+		m.spinner.Tick,
+		tickPlayerCmd(),
+		waitDownloadCmd(m.dlUpdates),
+	}
+	if m.initQuery != "" {
+		m.loading = true
+		m.status = m.str.searching + m.initQuery
+		cmds = append(cmds, m.doSearchCmd(m.initQuery))
+	} else if m.tab == TabFeed {
+		m.loading = true
+		m.status = m.str.loadingRSS
+		cmds = append(cmds, m.doFetchFeedCmd())
+	} else if m.tab == TabSearch {
+		m.searchMode = true
+		m.input.Focus()
+		cmds = append(cmds, textinput.Blink)
+	}
+	return tea.Batch(cmds...)
+}
+
+func tickPlayerCmd() tea.Cmd {
+	return tea.Tick(500*time.Millisecond, func(t time.Time) tea.Msg {
+		return playerTickMsg(t)
+	})
+}
+
+func waitDownloadCmd(ch <-chan downloadUpdateMsg) tea.Cmd {
+	return func() tea.Msg {
+		return <-ch
+	}
+}
+
+func (m *Model) doSearchCmd(query string) tea.Cmd {
+	filter := searchFilters[m.filterIdx]
+	limit := m.cfg.SearchLimit
+	hideShorts := m.hideShorts
+	prov := m.prov
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		items, backend, err := prov.Search(ctx, query, filter, limit, hideShorts)
+		return searchDoneMsg{items: items, backend: backend, err: err}
+	}
+}
+
+func (m *Model) doFetchFeedCmd() tea.Cmd {
+	store := m.store
+	proxy := m.cfg.Proxy
+	return func() tea.Msg {
+		subs, err := store.ListSubscriptions()
+		if err != nil {
+			return feedDoneMsg{err: err}
+		}
+		if len(subs) == 0 {
+			return feedDoneMsg{items: nil}
+		}
+		ids := make([]string, 0, len(subs))
+		for _, s := range subs {
+			ids = append(ids, s.ChannelID)
+		}
+		items, err := core.FetchRSS(ids, proxy)
+		return feedDoneMsg{items: items, err: err}
+	}
+}
+
+func (m *Model) doFetchChannelCmd(channelID, channelName string) tea.Cmd {
+	prov := m.prov
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		items, err := prov.FetchChannelVideos(ctx, channelID, 25)
+		return channelDoneMsg{channel: channelName, items: items, err: err}
+	}
+}
+
+func (m *Model) schedulePreviewCmd() tea.Cmd {
+	if m.cfg.PreviewProtocol == "none" || m.cfg.PreviewProtocol == "off" {
+		return nil
+	}
+	v, ok := m.selectedVideo()
+	if !ok || v.ID == "" || v.Thumbnail == "" {
+		return nil
+	}
+	if _, cached := m.previews[v.ID]; cached {
+		return nil
+	}
+	m.previewSeq++
+	seq := m.previewSeq
+	return tea.Tick(110*time.Millisecond, func(time.Time) tea.Msg {
+		return previewDebounceMsg{seq: seq}
+	})
+}
+
+func (m *Model) maybeRenderPreviewCmd() tea.Cmd {
+	if m.cfg.PreviewProtocol == "none" || m.cfg.PreviewProtocol == "off" {
+		return nil
+	}
+	v, ok := m.selectedVideo()
+	if !ok || v.ID == "" || v.Thumbnail == "" {
+		return nil
+	}
+	if _, cached := m.previews[v.ID]; cached || m.previewPending == v.ID {
+		return nil
+	}
+	if m.previewPending != "" {
+		// Another preview is currently downloading; previewDoneMsg will catch up.
+		return nil
+	}
+
+	pw := m.previewWidth()
+	ph := m.previewHeight()
+	if pw < 8 || ph < 4 {
+		return nil
+	}
+
+	m.previewPending = v.ID
+	url := v.Thumbnail
+	vid := v.ID
+	cacheDir := m.cacheDir
+	proto := m.cfg.PreviewProtocol
+	proxy := m.cfg.Proxy
+
+	return func() tea.Msg {
+		res, err := core.RenderPreview(url, vid, cacheDir, uint32(pw), uint32(ph), proto, proxy)
+		if err != nil {
+			return previewDoneMsg{videoID: vid}
+		}
+		return previewDoneMsg{videoID: vid, transmit: res.Transmit, art: res.Display}
+	}
+}
+
+func (m *Model) previewWidth() int {
+	if m.width < 80 {
+		return 0
+	}
+	rightW := m.width - m.leftPaneWidth() - 6
+	if rightW > 48 {
+		return 48
+	}
+	if rightW < 16 {
+		return 0
+	}
+	return rightW
+}
+
+func (m *Model) previewHeight() int {
+	pw := m.previewWidth()
+	// 16:9 aspect ratio for typical ~1:2 terminal cells.
+	h := (pw * 9) / 32
+	maxH := (m.height - 15)
+	if maxH < 6 {
+		maxH = 6
+	}
+	if h > maxH {
+		h = maxH
+	}
+	if h > 16 {
+		h = 16
+	}
+	if h < 5 {
+		h = 5
+	}
+	return h
+}
+
+func (m *Model) leftPaneWidth() int {
+	if m.width < 80 {
+		return m.width - 2
+	}
+	return (m.width * 60) / 100
+}
+
+func (m *Model) reloadLocalTabs() {
+	if m.store != nil {
+		if h, err := m.store.ListHistory(100); err == nil {
+			m.histEntries = h
+		}
+		if b, err := m.store.ListBookmarks(); err == nil {
+			m.bookmarks = b
+		}
+	}
+	if m.ctrl != nil {
+		m.queueItems = m.ctrl.Queue()
+		m.playerState = m.ctrl.State()
+	}
+}
+
+func (m *Model) currentLen() int {
+	switch m.tab {
+	case TabSearch:
+		return len(m.searchItems)
+	case TabFeed:
+		return len(m.feedItems)
+	case TabHistory:
+		return len(m.histEntries)
+	case TabBookmarks:
+		return len(m.bookmarks)
+	case TabQueue:
+		return len(m.queueItems)
+	case TabDownloads:
+		return len(m.downloads)
+	default:
+		return 0
+	}
+}
+
+func (m *Model) selectedVideo() (models.VideoItem, bool) {
+	idx := m.cursors[m.tab]
+	if idx < 0 || idx >= m.currentLen() {
+		return models.VideoItem{}, false
+	}
+	switch m.tab {
+	case TabSearch:
+		return m.searchItems[idx], true
+	case TabFeed:
+		return m.feedItems[idx], true
+	case TabHistory:
+		return m.histEntries[idx].Video, true
+	case TabBookmarks:
+		return m.bookmarks[idx], true
+	case TabQueue:
+		return m.queueItems[idx], true
+	case TabDownloads:
+		return m.downloads[idx].Video, true
+	default:
+		return models.VideoItem{}, false
+	}
+}
+
+func (m *Model) clampCursor() {
+	n := m.currentLen()
+	if n == 0 {
+		m.cursors[m.tab] = 0
+		m.offsets[m.tab] = 0
+		return
+	}
+	if m.cursors[m.tab] >= n {
+		m.cursors[m.tab] = n - 1
+	}
+	if m.cursors[m.tab] < 0 {
+		m.cursors[m.tab] = 0
+	}
+	vis := m.visibleRows()
+	if vis < 1 {
+		vis = 1
+	}
+	if m.cursors[m.tab] < m.offsets[m.tab] {
+		m.offsets[m.tab] = m.cursors[m.tab]
+	}
+	if m.cursors[m.tab] >= m.offsets[m.tab]+vis {
+		m.offsets[m.tab] = m.cursors[m.tab] - vis + 1
+	}
+}
+
+func (m *Model) visibleRows() int {
+	h := m.height - 10
+	if h < 4 {
+		return 4
+	}
+	return h
+}
+
+func (m *Model) startDownload(v models.VideoItem) {
+	id := fmt.Sprintf("%s-%d", v.ID, time.Now().UnixNano())
+	task := models.DownloadTask{
+		ID:        id,
+		Video:     v,
+		AudioOnly: m.audioOnly,
+		Status:    models.DownloadRunning,
+	}
+	m.downloads = append([]models.DownloadTask{task}, m.downloads...)
+	m.status = m.str.dlStarted + truncate(v.Title, 42)
+
+	prov := m.prov
+	audio := m.audioOnly
+	ch := m.dlUpdates
+	go func() {
+		path, err := prov.Download(context.Background(), v, audio, func(pct float64) {
+			select {
+			case ch <- downloadUpdateMsg{id: id, status: models.DownloadRunning, progress: pct}:
+			default:
+			}
+		})
+		if err != nil {
+			ch <- downloadUpdateMsg{id: id, status: models.DownloadFailed, err: err.Error()}
+			return
+		}
+		ch <- downloadUpdateMsg{id: id, status: models.DownloadDone, progress: 100, path: path}
+	}()
+}
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		if msg.Width != m.width || msg.Height != m.height {
+			m.previews = make(map[string]string)
+			m.previewPending = ""
+		}
+		m.width = msg.Width
+		m.height = msg.Height
+		if m.width > 20 {
+			w := m.width - 18
+			if w > 70 {
+				w = 70
+			}
+			m.input.Width = w
+		}
+		m.clampCursor()
+		return m, m.maybeRenderPreviewCmd()
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
+	case playerTickMsg:
+		m.reloadLocalTabs()
+		if m.playerState.LastError != "" && m.playerState.LastError != m.lastPlayerErr {
+			m.lastPlayerErr = m.playerState.LastError
+			m.status = m.str.playerErr + m.playerState.LastError
+		}
+		return m, tickPlayerCmd()
+
+	case searchDoneMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.status = m.str.searchErr + msg.err.Error()
+			return m, nil
+		}
+		m.searchItems = msg.items
+		m.cursors[TabSearch] = 0
+		m.offsets[TabSearch] = 0
+		m.tab = TabSearch
+		m.status = fmt.Sprintf(m.str.foundFmt, len(msg.items), msg.backend, searchFilters[m.filterIdx])
+		return m, m.maybeRenderPreviewCmd()
+
+	case feedDoneMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.status = m.str.rssErr + msg.err.Error()
+			return m, nil
+		}
+		m.feedItems = msg.items
+		m.cursors[TabFeed] = 0
+		m.offsets[TabFeed] = 0
+		if len(msg.items) == 0 {
+			m.status = m.str.noSubs
+		} else {
+			m.status = fmt.Sprintf(m.str.feedUpdatedFmt, len(msg.items))
+		}
+		return m, m.maybeRenderPreviewCmd()
+
+	case channelDoneMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.status = m.str.chanErr + msg.err.Error()
+			return m, nil
+		}
+		m.searchItems = msg.items
+		m.tab = TabSearch
+		m.cursors[TabSearch] = 0
+		m.offsets[TabSearch] = 0
+		m.status = fmt.Sprintf(m.str.chanLoadedFmt, msg.channel, len(msg.items))
+		return m, m.maybeRenderPreviewCmd()
+
+	case previewDebounceMsg:
+		if msg.seq != m.previewSeq {
+			return m, nil
+		}
+		return m, m.maybeRenderPreviewCmd()
+
+	case previewDoneMsg:
+		if m.previewPending == msg.videoID {
+			m.previewPending = ""
+		}
+		if msg.transmit != "" {
+			_, _ = os.Stdout.WriteString(msg.transmit)
+			m.usedKitty = true
+		}
+		if msg.art != "" {
+			m.previews[msg.videoID] = msg.art
+		}
+		// If user scrolled to another video while this preview was loading, catch up immediately.
+		return m, m.maybeRenderPreviewCmd()
+
+	case downloadUpdateMsg:
+		for i := range m.downloads {
+			if m.downloads[i].ID == msg.id {
+				m.downloads[i].Status = msg.status
+				m.downloads[i].Progress = msg.progress
+				if msg.path != "" {
+					m.downloads[i].FilePath = msg.path
+				}
+				if msg.err != "" {
+					m.downloads[i].Err = msg.err
+				}
+				if msg.status == models.DownloadDone {
+					m.status = m.str.dlDone + filepath.Base(msg.path)
+				} else if msg.status == models.DownloadFailed {
+					m.status = m.str.dlErr + msg.err
+				}
+				break
+			}
+		}
+		return m, waitDownloadCmd(m.dlUpdates)
+
+	case tea.KeyMsg:
+		if m.searchMode {
+			return m.handleSearchKey(msg)
+		}
+		return m.handleNavKey(msg)
+	}
+
+	return m, nil
+}
+
+func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		m.searchMode = false
+		m.input.Blur()
+		return m, nil
+	case "enter":
+		q := strings.TrimSpace(m.input.Value())
+		m.searchMode = false
+		m.input.Blur()
+		if q == "" {
+			return m, nil
+		}
+		m.loading = true
+		m.tab = TabSearch
+		m.status = m.str.searching + q
+		return m, m.doSearchCmd(q)
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.showHelp && msg.String() != "?" && msg.String() != "esc" && msg.String() != "q" && msg.String() != "ctrl+c" {
+		m.showHelp = false
+		return m, nil
+	}
+
+	switch msg.String() {
+	case "ctrl+c", "q":
+		return m, tea.Quit
+	case "?":
+		m.showHelp = !m.showHelp
+		return m, nil
+	case "esc":
+		m.showHelp = false
+		return m, nil
+	case "/":
+		m.searchMode = true
+		m.input.Focus()
+		return m, textinput.Blink
+
+	// Tabs
+	case "tab":
+		return m.switchTab((m.tab + 1) % 6)
+	case "shift+tab":
+		return m.switchTab((m.tab + 5) % 6)
+	case "1":
+		return m.switchTab(TabSearch)
+	case "2":
+		return m.switchTab(TabFeed)
+	case "3":
+		return m.switchTab(TabHistory)
+	case "4":
+		return m.switchTab(TabBookmarks)
+	case "5":
+		return m.switchTab(TabQueue)
+	case "6":
+		return m.switchTab(TabDownloads)
+
+	// List movement
+	case "j", "down":
+		if m.cursors[m.tab] < m.currentLen()-1 {
+			m.cursors[m.tab]++
+			m.clampCursor()
+			return m, m.schedulePreviewCmd()
+		}
+	case "k", "up":
+		if m.cursors[m.tab] > 0 {
+			m.cursors[m.tab]--
+			m.clampCursor()
+			return m, m.schedulePreviewCmd()
+		}
+	case "g":
+		m.cursors[m.tab] = 0
+		m.clampCursor()
+		return m, m.schedulePreviewCmd()
+	case "G":
+		if n := m.currentLen(); n > 0 {
+			m.cursors[m.tab] = n - 1
+			m.clampCursor()
+			return m, m.schedulePreviewCmd()
+		}
+
+	// Actions on selected video
+	case "enter":
+		v, ok := m.selectedVideo()
+		if !ok {
+			return m, nil
+		}
+		if err := m.ctrl.Play(v, m.audioOnly, true); err != nil {
+			m.status = m.str.mpvErr + err.Error()
+		} else {
+			mode := m.cfg.Quality + "p"
+			if m.audioOnly {
+				mode = "AUDIO"
+			}
+			m.status = fmt.Sprintf("▶ [%s] %s", mode, truncate(v.Title, 48))
+			m.reloadLocalTabs()
+		}
+	case "a":
+		v, ok := m.selectedVideo()
+		if !ok {
+			return m, nil
+		}
+		if err := m.ctrl.Enqueue(v, m.audioOnly); err != nil {
+			m.status = m.str.queueErr + err.Error()
+		} else {
+			m.reloadLocalTabs()
+			m.status = m.str.queued + truncate(v.Title, 45)
+		}
+	case "x":
+		if m.tab == TabQueue && m.currentLen() > 0 {
+			m.ctrl.RemoveFromQueue(m.cursors[TabQueue])
+			m.reloadLocalTabs()
+			m.clampCursor()
+			m.status = m.str.queueRemoved
+		}
+	case "b":
+		v, ok := m.selectedVideo()
+		if !ok {
+			return m, nil
+		}
+		added, err := m.store.ToggleBookmark(v)
+		if err != nil {
+			m.status = m.str.bookmarkErr + err.Error()
+		} else if added {
+			m.status = m.str.bookmarkAdded + truncate(v.Title, 42)
+		} else {
+			m.status = m.str.bookmarkRemoved + truncate(v.Title, 42)
+		}
+		m.reloadLocalTabs()
+		m.clampCursor()
+	case "S":
+		v, ok := m.selectedVideo()
+		if !ok || v.ChannelID == "" {
+			m.status = m.str.noChannelID
+			return m, nil
+		}
+		subbed, err := m.store.ToggleSubscription(v.ChannelID, v.Channel)
+		if err != nil {
+			m.status = m.str.subErr + err.Error()
+		} else if subbed {
+			m.status = m.str.subAdded + v.Channel
+		} else {
+			m.status = m.str.subRemoved + v.Channel
+		}
+	case "c":
+		v, ok := m.selectedVideo()
+		if !ok || v.ChannelID == "" {
+			m.status = m.str.noChannelID
+			return m, nil
+		}
+		m.loading = true
+		m.status = m.str.loadingChan + v.Channel
+		return m, m.doFetchChannelCmd(v.ChannelID, v.Channel)
+	case "d":
+		v, ok := m.selectedVideo()
+		if !ok {
+			return m, nil
+		}
+		m.startDownload(v)
+
+	// Modes & Filters
+	case "m":
+		m.audioOnly = !m.audioOnly
+		if m.audioOnly {
+			m.status = m.str.modeAudio
+		} else {
+			m.status = fmt.Sprintf(m.str.modeVideoFmt, m.cfg.Quality)
+		}
+	case "f":
+		m.filterIdx = (m.filterIdx + 1) % len(searchFilters)
+		m.status = m.str.filterSet + searchFilters[m.filterIdx]
+		if q := strings.TrimSpace(m.input.Value()); q != "" && m.tab == TabSearch {
+			m.loading = true
+			return m, m.doSearchCmd(q)
+		}
+	case "H":
+		m.hideShorts = !m.hideShorts
+		if m.hideShorts {
+			m.status = m.str.shortsHidden
+		} else {
+			m.status = m.str.shortsShown
+		}
+	case "r":
+		if m.tab == TabFeed {
+			m.loading = true
+			m.status = m.str.refreshingRSS
+			return m, m.doFetchFeedCmd()
+		}
+		m.reloadLocalTabs()
+		m.status = m.str.refreshed
+
+	// Player controls
+	case " ":
+		_ = m.ctrl.TogglePause()
+		m.playerState = m.ctrl.State()
+	case "[":
+		_ = m.ctrl.Seek(-10)
+	case "]":
+		_ = m.ctrl.Seek(10)
+	case "-":
+		_ = m.ctrl.AdjustVolume(-5)
+	case "+", "=":
+		_ = m.ctrl.AdjustVolume(5)
+	case "n":
+		if err := m.ctrl.Next(); err != nil {
+			m.status = m.str.nextErr + err.Error()
+		} else {
+			m.reloadLocalTabs()
+		}
+	case "s":
+		m.ctrl.Stop()
+		m.playerState = m.ctrl.State()
+		m.status = m.str.stopped
+	}
+
+	return m, nil
+}
+
+func (m *Model) UsedKitty() bool {
+	return m.usedKitty
+}
+
+func (m *Model) switchTab(t Tab) (tea.Model, tea.Cmd) {
+	m.tab = t
+	m.reloadLocalTabs()
+	m.clampCursor()
+	if t == TabFeed && len(m.feedItems) == 0 && !m.loading {
+		m.loading = true
+		m.status = m.str.loadingRSS
+		return m, m.doFetchFeedCmd()
+	}
+	return m, m.maybeRenderPreviewCmd()
+}

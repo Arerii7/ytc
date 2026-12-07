@@ -1,0 +1,129 @@
+pub mod innertube;
+pub mod preview;
+pub mod rss;
+pub mod sponsorblock;
+
+use serde::Serialize;
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+#[derive(Serialize)]
+struct FfiEnvelope<T: Serialize> {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+unsafe fn cstr_to_string(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    CStr::from_ptr(ptr).to_string_lossy().into_owned()
+}
+
+fn to_c_json<T: Serialize>(res: Result<T, String>) -> *mut c_char {
+    let env = match res {
+        Ok(data) => FfiEnvelope {
+            ok: true,
+            data: Some(data),
+            error: None,
+        },
+        Err(err) => FfiEnvelope {
+            ok: false,
+            data: None,
+            error: Some(err),
+        },
+    };
+    let json = serde_json::to_string(&env)
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialization failed\"}".to_string());
+    CString::new(json)
+        .unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"nul byte\"}").unwrap())
+        .into_raw()
+}
+
+fn guard_ffi<T: Serialize, F: FnOnce() -> Result<T, String>>(f: F) -> *mut c_char {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(res) => to_c_json(res),
+        Err(_) => to_c_json::<T>(Err("panic inside ytcore".to_string())),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ytcore_search(
+    query: *const c_char,
+    filter: *const c_char,
+    limit: i32,
+    hide_shorts: i32,
+    proxy: *const c_char,
+) -> *mut c_char {
+    guard_ffi(|| {
+        let q = cstr_to_string(query);
+        let f = cstr_to_string(filter);
+        let p = cstr_to_string(proxy);
+        let lim = if limit <= 0 { 25 } else { limit as usize };
+        innertube::search_youtube(&q, &f, lim, hide_shorts != 0, Some(p.as_str()))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ytcore_fetch_rss(
+    channel_ids_json: *const c_char,
+    proxy: *const c_char,
+) -> *mut c_char {
+    guard_ffi(|| {
+        let raw = cstr_to_string(channel_ids_json);
+        let p = cstr_to_string(proxy);
+        let ids: Vec<String> =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid channel_ids json: {e}"))?;
+        rss::fetch_rss_feeds(&ids, Some(p.as_str()))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ytcore_sponsorblock(
+    video_id: *const c_char,
+    categories_json: *const c_char,
+    proxy: *const c_char,
+) -> *mut c_char {
+    guard_ffi(|| {
+        let vid = cstr_to_string(video_id);
+        let raw_cats = cstr_to_string(categories_json);
+        let p = cstr_to_string(proxy);
+        let cats: Vec<String> = if raw_cats.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(&raw_cats).unwrap_or_default()
+        };
+        sponsorblock::fetch_segments(&vid, &cats, Some(p.as_str()))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ytcore_render_preview(
+    url: *const c_char,
+    cache_key: *const c_char,
+    cache_dir: *const c_char,
+    width: u32,
+    height: u32,
+    protocol: *const c_char,
+    proxy: *const c_char,
+) -> *mut c_char {
+    guard_ffi(|| {
+        let u = cstr_to_string(url);
+        let k = cstr_to_string(cache_key);
+        let d = cstr_to_string(cache_dir);
+        let proto = cstr_to_string(protocol);
+        let p = cstr_to_string(proxy);
+        preview::render_preview_from_url(&u, &k, &d, width, height, &proto, Some(p.as_str()))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ytcore_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        drop(CString::from_raw(ptr));
+    }
+}

@@ -1,0 +1,249 @@
+package storage
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/Arerii7/ytc/internal/models"
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+func Open(dbPath string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	const schema = `
+	PRAGMA journal_mode=WAL;
+	CREATE TABLE IF NOT EXISTS history (
+		video_id TEXT PRIMARY KEY,
+		title TEXT NOT NULL,
+		channel TEXT NOT NULL DEFAULT '',
+		channel_id TEXT NOT NULL DEFAULT '',
+		duration TEXT NOT NULL DEFAULT '',
+		duration_sec INTEGER NOT NULL DEFAULT 0,
+		thumbnail TEXT NOT NULL DEFAULT '',
+		url TEXT NOT NULL,
+		position_sec REAL NOT NULL DEFAULT 0,
+		watched_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS subscriptions (
+		channel_id TEXT PRIMARY KEY,
+		channel_name TEXT NOT NULL,
+		added_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS bookmarks (
+		video_id TEXT PRIMARY KEY,
+		title TEXT NOT NULL,
+		channel TEXT NOT NULL DEFAULT '',
+		channel_id TEXT NOT NULL DEFAULT '',
+		duration TEXT NOT NULL DEFAULT '',
+		duration_sec INTEGER NOT NULL DEFAULT 0,
+		thumbnail TEXT NOT NULL DEFAULT '',
+		url TEXT NOT NULL,
+		added_at INTEGER NOT NULL
+	);
+	`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+func (s *Store) RecordWatch(v models.VideoItem, positionSec float64) error {
+	if v.ID == "" {
+		return nil
+	}
+	const q = `
+	INSERT INTO history (video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url, position_sec, watched_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(video_id) DO UPDATE SET
+		title=excluded.title,
+		channel=CASE WHEN excluded.channel != '' THEN excluded.channel ELSE history.channel END,
+		channel_id=CASE WHEN excluded.channel_id != '' THEN excluded.channel_id ELSE history.channel_id END,
+		duration=CASE WHEN excluded.duration != '' THEN excluded.duration ELSE history.duration END,
+		duration_sec=CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE history.duration_sec END,
+		thumbnail=CASE WHEN excluded.thumbnail != '' THEN excluded.thumbnail ELSE history.thumbnail END,
+		url=excluded.url,
+		position_sec=excluded.position_sec,
+		watched_at=excluded.watched_at;
+	`
+	_, err := s.db.Exec(q, v.ID, v.Title, v.Channel, v.ChannelID, v.Duration, v.DurationSec, v.Thumbnail, v.URL, positionSec, time.Now().Unix())
+	return err
+}
+
+func (s *Store) UpdatePosition(videoID string, positionSec float64) error {
+	if videoID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE history SET position_sec = ?, watched_at = ? WHERE video_id = ?`, positionSec, time.Now().Unix(), videoID)
+	return err
+}
+
+func (s *Store) GetPosition(videoID string) (float64, error) {
+	var pos float64
+	err := s.db.QueryRow(`SELECT position_sec FROM history WHERE video_id = ?`, videoID).Scan(&pos)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return pos, err
+}
+
+func (s *Store) ListHistory(limit int) ([]models.HistoryEntry, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+		SELECT video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url, position_sec, watched_at
+		FROM history
+		ORDER BY watched_at DESC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.HistoryEntry
+	for rows.Next() {
+		var e models.HistoryEntry
+		var ts int64
+		if err := rows.Scan(
+			&e.Video.ID, &e.Video.Title, &e.Video.Channel, &e.Video.ChannelID,
+			&e.Video.Duration, &e.Video.DurationSec, &e.Video.Thumbnail, &e.Video.URL,
+			&e.PositionSec, &ts,
+		); err != nil {
+			return nil, err
+		}
+		e.WatchedAt = time.Unix(ts, 0)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) LastWatched() (*models.HistoryEntry, error) {
+	list, err := s.ListHistory(1)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	return &list[0], nil
+}
+
+func (s *Store) AddSubscription(channelID, channelName string) error {
+	if channelID == "" {
+		return nil
+	}
+	if channelName == "" {
+		channelName = channelID
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO subscriptions (channel_id, channel_name, added_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(channel_id) DO UPDATE SET channel_name=excluded.channel_name`,
+		channelID, channelName, time.Now().Unix())
+	return err
+}
+
+func (s *Store) RemoveSubscription(channelID string) error {
+	_, err := s.db.Exec(`DELETE FROM subscriptions WHERE channel_id = ?`, channelID)
+	return err
+}
+
+func (s *Store) IsSubscribed(channelID string) bool {
+	if channelID == "" {
+		return false
+	}
+	var count int
+	_ = s.db.QueryRow(`SELECT COUNT(1) FROM subscriptions WHERE channel_id = ?`, channelID).Scan(&count)
+	return count > 0
+}
+
+func (s *Store) ToggleSubscription(channelID, channelName string) (bool, error) {
+	if s.IsSubscribed(channelID) {
+		return false, s.RemoveSubscription(channelID)
+	}
+	return true, s.AddSubscription(channelID, channelName)
+}
+
+func (s *Store) ListSubscriptions() ([]models.Subscription, error) {
+	rows, err := s.db.Query(`SELECT channel_id, channel_name, added_at FROM subscriptions ORDER BY channel_name COLLATE NOCASE ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.Subscription
+	for rows.Next() {
+		var sub models.Subscription
+		var ts int64
+		if err := rows.Scan(&sub.ChannelID, &sub.ChannelName, &ts); err != nil {
+			return nil, err
+		}
+		sub.AddedAt = time.Unix(ts, 0)
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ToggleBookmark(v models.VideoItem) (bool, error) {
+	if v.ID == "" {
+		return false, nil
+	}
+	var count int
+	_ = s.db.QueryRow(`SELECT COUNT(1) FROM bookmarks WHERE video_id = ?`, v.ID).Scan(&count)
+	if count > 0 {
+		_, err := s.db.Exec(`DELETE FROM bookmarks WHERE video_id = ?`, v.ID)
+		return false, err
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO bookmarks (video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url, added_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		v.ID, v.Title, v.Channel, v.ChannelID, v.Duration, v.DurationSec, v.Thumbnail, v.URL, time.Now().Unix())
+	return true, err
+}
+
+func (s *Store) ListBookmarks() ([]models.VideoItem, error) {
+	rows, err := s.db.Query(`
+		SELECT video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url
+		FROM bookmarks
+		ORDER BY added_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.VideoItem
+	for rows.Next() {
+		var v models.VideoItem
+		if err := rows.Scan(&v.ID, &v.Title, &v.Channel, &v.ChannelID, &v.Duration, &v.DurationSec, &v.Thumbnail, &v.URL); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

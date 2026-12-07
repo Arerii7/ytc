@@ -1,0 +1,337 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VideoItem {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub channel_id: String,
+    pub duration: String,
+    pub duration_sec: i64,
+    pub views: String,
+    pub published: String,
+    pub thumbnail: String,
+    pub url: String,
+    pub is_live: bool,
+    pub is_short: bool,
+}
+
+pub fn build_agent(proxy: Option<&str>, timeout_secs: u64) -> Result<ureq::Agent, String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(timeout_secs.min(10)))
+        .timeout_read(Duration::from_secs(timeout_secs))
+        .timeout_write(Duration::from_secs(timeout_secs))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+
+    if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        let proxy_cfg = ureq::Proxy::new(p).map_err(|e| format!("invalid proxy URL: {e}"))?;
+        builder = builder.proxy(proxy_cfg);
+    }
+
+    Ok(builder.build())
+}
+
+fn filter_to_params(filter: &str) -> Option<&'static str> {
+    match filter.trim().to_lowercase().as_str() {
+        "date" | "upload_date" | "newest" => Some("CAI%3D"),
+        "views" | "view_count" => Some("CAM%3D"),
+        "short" => Some("EgQQARgB"),
+        "medium" => Some("EgQQARgD"),
+        "long" => Some("EgQQARgC"),
+        "today" => Some("EgIIAg%3D%3D"),
+        "week" => Some("EgIIAw%3D%3D"),
+        "month" => Some("EgIIBA%3D%3D"),
+        _ => None,
+    }
+}
+
+pub fn search_youtube(
+    query: &str,
+    filter: &str,
+    limit: usize,
+    hide_shorts: bool,
+    proxy: Option<&str>,
+) -> Result<Vec<VideoItem>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let agent = build_agent(proxy, 15)?;
+    let client_version = "2.20261201.00.00";
+    let mut body = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": client_version,
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "query": q
+    });
+
+    if let Some(params) = filter_to_params(filter) {
+        body["params"] = Value::String(params.to_string());
+    }
+
+    let resp = agent
+        .post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .set("Content-Type", "application/json")
+        .set("Origin", "https://www.youtube.com")
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .set("X-YouTube-Client-Name", "1")
+        .set("X-YouTube-Client-Version", client_version)
+        .send_json(body)
+        .map_err(|e| format!("innertube search request failed: {e}"))?;
+
+    let root: Value = resp
+        .into_json()
+        .map_err(|e| format!("innertube search json parse failed: {e}"))?;
+
+    Ok(parse_search_response(&root, limit, hide_shorts))
+}
+
+pub fn parse_search_response(root: &Value, limit: usize, hide_shorts: bool) -> Vec<VideoItem> {
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    collect_video_renderers(root, &mut items, &mut seen, limit, hide_shorts);
+    items
+}
+
+fn collect_video_renderers(
+    val: &Value,
+    out: &mut Vec<VideoItem>,
+    seen: &mut std::collections::HashSet<String>,
+    limit: usize,
+    hide_shorts: bool,
+) {
+    if limit > 0 && out.len() >= limit {
+        return;
+    }
+
+    match val {
+        Value::Object(map) => {
+            if let Some(vr) = map.get("videoRenderer") {
+                if let Some(item) = parse_video_renderer(vr) {
+                    let skip = hide_shorts && item.is_short;
+                    if !skip && seen.insert(item.id.clone()) {
+                        out.push(item);
+                    }
+                }
+                return;
+            }
+            for child in map.values() {
+                collect_video_renderers(child, out, seen, limit, hide_shorts);
+                if limit > 0 && out.len() >= limit {
+                    return;
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for child in arr {
+                collect_video_renderers(child, out, seen, limit, hide_shorts);
+                if limit > 0 && out.len() >= limit {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_text(val: Option<&Value>) -> String {
+    let Some(v) = val else {
+        return String::new();
+    };
+    if let Some(s) = v.get("simpleText").and_then(Value::as_str) {
+        return s.to_string();
+    }
+    if let Some(runs) = v.get("runs").and_then(Value::as_array) {
+        let mut s = String::new();
+        for r in runs {
+            if let Some(t) = r.get("text").and_then(Value::as_str) {
+                s.push_str(t);
+            }
+        }
+        return s;
+    }
+    String::new()
+}
+
+pub fn parse_duration_seconds(dur: &str) -> i64 {
+    let clean = dur.trim();
+    if clean.is_empty() || clean.eq_ignore_ascii_case("live") {
+        return 0;
+    }
+    let parts: Vec<&str> = clean.split(':').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return 0;
+    }
+    let mut total: i64 = 0;
+    for part in parts {
+        let Ok(n) = part.trim().parse::<i64>() else {
+            return 0;
+        };
+        total = total * 60 + n;
+    }
+    total
+}
+
+fn parse_video_renderer(vr: &Value) -> Option<VideoItem> {
+    let id = vr.get("videoId")?.as_str()?.trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+
+    let title = extract_text(vr.get("title"));
+    if title.is_empty() {
+        return None;
+    }
+
+    let channel_node = vr.get("ownerText").or_else(|| vr.get("longBylineText"));
+    let channel = extract_text(channel_node);
+    let channel_id = channel_node
+        .and_then(|n| n.get("runs"))
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|r| r.pointer("/navigationEndpoint/browseEndpoint/browseId"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+
+    let mut duration = extract_text(vr.get("lengthText"));
+    let is_live = duration.is_empty()
+        || vr
+            .pointer("/badges")
+            .and_then(Value::as_array)
+            .map(|badges| {
+                badges.iter().any(|b| {
+                    b.pointer("/metadataBadgeRenderer/style")
+                        .and_then(Value::as_str)
+                        .map(|s| s.contains("LIVE"))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+
+    if is_live && duration.is_empty() {
+        duration = "LIVE".to_string();
+    }
+
+    let duration_sec = if is_live {
+        0
+    } else {
+        parse_duration_seconds(&duration)
+    };
+
+    let nav_url = vr
+        .pointer("/navigationEndpoint/commandMetadata/webCommandMetadata/url")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let is_short = nav_url.starts_with("/shorts/")
+        || (!is_live && duration_sec > 0 && duration_sec <= 60 && title.to_lowercase().contains("#short"));
+
+    let views = {
+        let short_v = extract_text(vr.get("shortViewCountText"));
+        if !short_v.is_empty() {
+            short_v
+        } else {
+            extract_text(vr.get("viewCountText"))
+        }
+    };
+
+    let published = extract_text(vr.get("publishedTimeText"));
+
+    let thumbnail = vr
+        .pointer("/thumbnail/thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|t| t.get("url"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+
+    Some(VideoItem {
+        url: format!("https://www.youtube.com/watch?v={id}"),
+        id,
+        title,
+        channel,
+        channel_id,
+        duration,
+        duration_sec,
+        views,
+        published,
+        thumbnail,
+        is_live,
+        is_short,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_duration_seconds() {
+        assert_eq!(parse_duration_seconds("0:45"), 45);
+        assert_eq!(parse_duration_seconds("12:34"), 754);
+        assert_eq!(parse_duration_seconds("1:02:03"), 3723);
+        assert_eq!(parse_duration_seconds("LIVE"), 0);
+        assert_eq!(parse_duration_seconds(""), 0);
+    }
+
+    #[test]
+    fn test_parse_search_response_and_hide_shorts() {
+        let sample = json!({
+            "contents": {
+                "twoColumnSearchResultsRenderer": {
+                    "primaryContents": {
+                        "sectionListRenderer": {
+                            "contents": [{
+                                "itemSectionRenderer": {
+                                    "contents": [
+                                        {
+                                            "videoRenderer": {
+                                                "videoId": "dQw4w9WgXcQ",
+                                                "title": {"runs": [{"text": "Normal Video"}]},
+                                                "ownerText": {"runs": [{"text": "Channel One", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC123"}}}]},
+                                                "lengthText": {"simpleText": "10:05"},
+                                                "shortViewCountText": {"simpleText": "1.2M views"},
+                                                "publishedTimeText": {"simpleText": "2 days ago"},
+                                                "thumbnail": {"thumbnails": [{"url": "https://img/hq.jpg"}]}
+                                            }
+                                        },
+                                        {
+                                            "videoRenderer": {
+                                                "videoId": "short123456",
+                                                "title": {"runs": [{"text": "Quick Clip"}]},
+                                                "ownerText": {"runs": [{"text": "Shorts Maker"}]},
+                                                "lengthText": {"simpleText": "0:30"},
+                                                "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/shorts/short123456"}}}
+                                            }
+                                        }
+                                    ]
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        });
+
+        let all = parse_search_response(&sample, 10, false);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].id, "dQw4w9WgXcQ");
+        assert_eq!(all[0].channel_id, "UC123");
+        assert_eq!(all[0].duration_sec, 605);
+        assert!(!all[0].is_short);
+        assert!(all[1].is_short);
+
+        let no_shorts = parse_search_response(&sample, 10, true);
+        assert_eq!(no_shorts.len(), 1);
+        assert_eq!(no_shorts[0].id, "dQw4w9WgXcQ");
+    }
+}

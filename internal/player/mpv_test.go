@@ -1,0 +1,176 @@
+package player
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Arerii7/ytc/internal/config"
+	"github.com/Arerii7/ytc/internal/models"
+	"github.com/Arerii7/ytc/internal/storage"
+)
+
+func TestMatchSponsorSegment(t *testing.T) {
+	segs := []models.SponsorSegment{
+		{Start: 10.0, End: 25.0, Category: "intro"},
+		{Start: 100.0, End: 135.0, Category: "sponsor"},
+	}
+
+	if target, ok := MatchSponsorSegment(5.0, segs, 0); ok || target != 0 {
+		t.Fatalf("should not match at 5s")
+	}
+	if target, ok := MatchSponsorSegment(12.0, segs, 0); !ok || target != 25.0 {
+		t.Fatalf("expected skip to 25.0, got %v %v", target, ok)
+	}
+	// Already skipped to 25.0 -> don't re-trigger loop
+	if _, ok := MatchSponsorSegment(12.0, segs, 25.0); ok {
+		t.Fatalf("should not re-skip same segment")
+	}
+}
+
+func TestPersistentIPCLifecycle(t *testing.T) {
+	tmp := t.TempDir()
+	sockPath := filepath.Join(tmp, "mock-mpv.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	var (
+		mu       sync.Mutex
+		commands [][]any
+		connCh   = make(chan net.Conn, 1)
+	)
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		connCh <- conn
+		defer conn.Close()
+
+		sc := bufio.NewScanner(conn)
+		for sc.Scan() {
+			var req struct {
+				Command   []any `json:"command"`
+				RequestID int64 `json:"request_id"`
+			}
+			if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+				continue
+			}
+			mu.Lock()
+			commands = append(commands, req.Command)
+			mu.Unlock()
+			if req.RequestID != 0 {
+				reply, _ := json.Marshal(map[string]any{
+					"request_id": req.RequestID,
+					"error":      "success",
+					"data":       nil,
+				})
+				_, _ = conn.Write(append(reply, '\n'))
+			}
+		}
+	}()
+
+	store, err := storage.Open(filepath.Join(tmp, "state.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	cfg := config.Default()
+	cfg.SponsorBlock = false // disable network call in unit test
+	ctrl := NewController(cfg, store)
+	ctrl.sockPath = sockPath
+	defer ctrl.Close()
+
+	// Seed history position so resume triggers on file-loaded.
+	v := models.VideoItem{
+		ID:          "vidResume1",
+		Title:       "Русский ролик",
+		DurationSec: 600,
+		URL:         "https://www.youtube.com/watch?v=vidResume1",
+	}
+	if err := store.RecordWatch(v, 42.5); err != nil {
+		t.Fatalf("seed watch: %v", err)
+	}
+
+	ctrl.mu.Lock()
+	if err := ctrl.connectSocketLocked(sockPath); err != nil {
+		ctrl.mu.Unlock()
+		t.Fatalf("connect mock socket: %v", err)
+	}
+	ctrl.mu.Unlock()
+
+	conn := <-connCh
+
+	if err := ctrl.Play(v, false, true); err != nil {
+		t.Fatalf("play failed: %v", err)
+	}
+
+	// Inject SponsorBlock segment and emit file-loaded + time-pos inside sponsor + end-file.
+	ctrl.mu.Lock()
+	ctrl.segments = []models.SponsorSegment{{Start: 100, End: 130, Category: "sponsor"}}
+	ctrl.mu.Unlock()
+
+	sendEvent := func(ev map[string]any) {
+		b, _ := json.Marshal(ev)
+		_, _ = conn.Write(append(b, '\n'))
+	}
+
+	sendEvent(map[string]any{"event": "file-loaded"})
+	sendEvent(map[string]any{"event": "property-change", "id": obsDuration, "data": 600.0})
+	sendEvent(map[string]any{"event": "property-change", "id": obsTimePos, "data": 105.0})
+
+	time.Sleep(80 * time.Millisecond)
+
+	st := ctrl.State()
+	if !st.Active || st.Duration != 600.0 || st.Position != 105.0 {
+		t.Fatalf("unexpected state after events: %+v", st)
+	}
+
+	// Verify both resume seek (42.5) and SponsorBlock seek (130) were emitted.
+	mu.Lock()
+	var sawResume, sawSponsor bool
+	for _, cmd := range commands {
+		if len(cmd) >= 3 && cmd[0] == "seek" && cmd[2] == "absolute" {
+			if pos, ok := cmd[1].(float64); ok {
+				if pos == 42.5 {
+					sawResume = true
+				}
+				if pos == 130.0 {
+					sawSponsor = true
+				}
+			}
+		}
+	}
+	mu.Unlock()
+
+	if !sawResume {
+		t.Fatalf("expected resume seek to 42.5 on file-loaded")
+	}
+	if !sawSponsor {
+		t.Fatalf("expected SponsorBlock seek to 130.0 on time-pos=105.0")
+	}
+
+	// Emit end-file eof -> WaitIdle should unblock and save position 105.0 in SQLite.
+	idleCh := ctrl.WaitIdle()
+	sendEvent(map[string]any{"event": "end-file", "reason": "eof"})
+
+	select {
+	case <-idleCh:
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for WaitIdle on end-file")
+	}
+
+	saved, err := store.GetPosition("vidResume1")
+	if err != nil || saved != 105.0 {
+		t.Fatalf("expected saved position 105.0, got %v (err=%v)", saved, err)
+	}
+}

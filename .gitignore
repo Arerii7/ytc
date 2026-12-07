@@ -1,0 +1,5 @@
+/ytc
+/rust/ytcore/target/
+*.db
+*.sock
+.DS_Store
