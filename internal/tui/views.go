@@ -41,7 +41,7 @@ func (m *Model) View() string {
 
 func (m *Model) renderHeader() string {
 	var tabs []string
-	for i, name := range tabNames {
+	for i, name := range m.str.tabs {
 		if Tab(i) == m.tab {
 			tabs = append(tabs, styleTabActive.Render(name))
 		} else {

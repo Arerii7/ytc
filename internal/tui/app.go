@@ -32,7 +32,6 @@ const (
 	TabDownloads
 )
 
-var tabNames = []string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads"}
 var searchFilters = []string{"relevance", "date", "views", "long", "medium", "short"}
 
 type Options struct {

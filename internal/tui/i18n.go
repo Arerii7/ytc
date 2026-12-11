@@ -1,6 +1,7 @@
 package tui
 
 type uiStrings struct {
+	tabs             [6]string
 	initMsg          string
 	searchHint       string
 	startupStatus    string
@@ -61,6 +62,7 @@ type uiStrings struct {
 func getStrings(lang string) uiStrings {
 	if lang == "ru" {
 		return uiStrings{
+			tabs:             [6]string{"1:Поиск", "2:Лента", "3:История", "4:Закладки", "5:Очередь", "6:Загрузки"},
 			initMsg:          "Инициализация ytc...",
 			searchHint:       "Поиск YouTube (Enter — искать, Esc — назад)...",
 			startupStatus:    "Нажми / для поиска, ? для справки",
@@ -151,6 +153,7 @@ func getStrings(lang string) uiStrings {
 	}
 
 	return uiStrings{
+		tabs:             [6]string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads"},
 		initMsg:          "Initializing ytc...",
 		searchHint:       "Search YouTube (Enter to search, Esc to cancel)...",
 		startupStatus:    "Press / to search, ? for help",
