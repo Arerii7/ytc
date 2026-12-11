@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"github.com/Arerii7/ytc/internal/models"
@@ -125,4 +126,15 @@ func RenderPreview(url, cacheKey, cacheDir string, width, height uint32, protoco
 
 	res := C.ytcore_render_preview(cu, ck, cd, C.uint32_t(width), C.uint32_t(height), cproto, cp)
 	return decodeEnvelope[models.PreviewResult](res)
+}
+
+func ResolveChannel(input, proxy string) (string, error) {
+	if strings.ContainsRune(input, 0) {
+		return "", errors.New("invalid channel reference")
+	}
+	ref := C.CString(input)
+	defer C.free(unsafe.Pointer(ref))
+	cp := C.CString(proxy)
+	defer C.free(unsafe.Pointer(cp))
+	return decodeEnvelope[string](C.ytcore_resolve_channel(ref, cp))
 }

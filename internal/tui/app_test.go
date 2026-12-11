@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -181,5 +182,44 @@ func TestIgnoreStaleSearchPage(t *testing.T) {
 	m.Update(stale)
 	if m.loadingMore || m.remaining.Continuation != "" || len(m.searchItems) != 0 {
 		t.Fatal("previous page leaked into new search")
+	}
+}
+
+func TestSubscriptionsTab(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "ytc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, name := range []string{"Alpha", "Beta"} {
+		if err := store.AddSubscription("UC"+name, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewModel(config.Default(), store, nil, nil, Options{})
+	m.width, m.height = 80, 24
+	key := func(r rune) { m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}) }
+	key('7')
+	if m.tab != TabSubscriptions || m.currentLen() != 2 || !strings.Contains(m.View(), "Alpha") {
+		t.Fatal(m.View())
+	}
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd == nil {
+		t.Fatal("channel command missing")
+	}
+	m.feedItems = []models.VideoItem{{ChannelID: "UCBeta"}}
+	key('j')
+	key('x')
+	m.Update(feedDoneMsg{items: []models.VideoItem{{ChannelID: "UCBeta"}}})
+	if m.currentLen() != 1 || store.IsSubscribed("UCBeta") || m.cursors[m.tab] != 0 || len(m.feedItems) != 0 {
+		t.Fatal("stale subscription or feed")
+	}
+	key('x')
+	key('x')
+	if m.currentLen() != 0 {
+		t.Fatal("expected empty subscriptions")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if m.tab != TabSearch {
+		t.Fatal("tab wrap")
 	}
 }

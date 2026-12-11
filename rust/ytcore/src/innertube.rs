@@ -55,8 +55,8 @@ pub struct SearchPage {
 
 const CLIENT_VERSION: &str = "2.20261201.00.00";
 
-fn search_body(query: &str, filter: &str, continuation: &str) -> Value {
-    let mut body = json!({
+fn request_body() -> Value {
+    json!({
         "context": {
             "client": {
                 "clientName": "WEB",
@@ -65,7 +65,11 @@ fn search_body(query: &str, filter: &str, continuation: &str) -> Value {
                 "gl": "US"
             }
         }
-    });
+    })
+}
+
+fn search_body(query: &str, filter: &str, continuation: &str) -> Value {
+    let mut body = request_body();
     if continuation.is_empty() {
         body["query"] = json!(query.trim());
         if let Some(params) = filter_to_params(filter) {
@@ -75,6 +79,87 @@ fn search_body(query: &str, filter: &str, continuation: &str) -> Value {
         body["continuation"] = json!(continuation);
     }
     body
+}
+
+fn post(endpoint: &str, body: Value, proxy: Option<&str>) -> Result<Value, String> {
+    let agent = build_agent(proxy, 15)?;
+    let resp = agent
+        .post(&format!(
+            "https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"
+        ))
+        .set("Content-Type", "application/json")
+        .set("Origin", "https://www.youtube.com")
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .set("X-YouTube-Client-Name", "1")
+        .set("X-YouTube-Client-Version", CLIENT_VERSION)
+        .send_json(body)
+        .map_err(|e| format!("innertube {endpoint} request failed: {e}"))?;
+
+    resp.into_json()
+        .map_err(|e| format!("innertube {endpoint} json parse failed: {e}"))
+}
+
+fn channel_id(id: &str) -> Result<String, String> {
+    if id.starts_with("UC")
+        && id.len() == 24
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        Ok(id.to_owned())
+    } else {
+        Err("invalid YouTube channel ID".into())
+    }
+}
+
+fn resolved_id(response: &Value) -> Result<String, String> {
+    let id = response
+        .pointer("/endpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .ok_or("YouTube did not return a channel")?;
+    channel_id(id)
+}
+
+pub fn resolve_channel(input: &str, proxy: Option<&str>) -> Result<String, String> {
+    let input = input.trim();
+    if input.starts_with("UC") {
+        return channel_id(input);
+    }
+    let raw = if input.starts_with('@') {
+        format!("https://www.youtube.com/{input}")
+    } else if !input.contains("://") {
+        format!("https://{input}")
+    } else {
+        input.to_owned()
+    };
+    let url = url::Url::parse(&raw).map_err(|_| "invalid channel URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(
+            url.host_str(),
+            Some("youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com")
+        )
+    {
+        return Err("expected a YouTube channel URL or @handle".into());
+    }
+    let mut parts = url.path().trim_matches('/').split('/');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next().unwrap_or_default();
+    let path = match first {
+        "channel" => return channel_id(second),
+        "feeds" if second == "videos.xml" => {
+            let (_, id) = url
+                .query_pairs()
+                .find(|(k, _)| k == "channel_id")
+                .ok_or("missing channel_id")?;
+            return channel_id(&id);
+        }
+        "c" | "user" if !second.is_empty() => format!("{first}/{second}"),
+        handle if handle.starts_with('@') && handle.len() > 1 => handle.to_owned(),
+        _ => return Err("expected /channel/ID, /user/name, /c/name or @handle".into()),
+    };
+    let mut body = request_body();
+    body["url"] = json!(format!("https://www.youtube.com/{path}"));
+    resolved_id(&post("navigation/resolve_url", body, proxy)?)
 }
 
 pub fn search_page(
@@ -88,22 +173,7 @@ pub fn search_page(
         return Ok(SearchPage::default());
     }
 
-    let agent = build_agent(proxy, 15)?;
-    let body = search_body(query, filter, continuation);
-    let resp = agent
-        .post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
-        .set("Content-Type", "application/json")
-        .set("Origin", "https://www.youtube.com")
-        .set("Accept-Language", "en-US,en;q=0.9")
-        .set("X-YouTube-Client-Name", "1")
-        .set("X-YouTube-Client-Version", CLIENT_VERSION)
-        .send_json(body)
-        .map_err(|e| format!("innertube search request failed: {e}"))?;
-
-    let root: Value = resp
-        .into_json()
-        .map_err(|e| format!("innertube search json parse failed: {e}"))?;
-
+    let root = post("search", search_body(query, filter, continuation), proxy)?;
     Ok(SearchPage {
         items: parse_search_response(&root, 0, hide_shorts),
         continuation: search_continuation(&root).map(str::to_owned),
@@ -316,6 +386,31 @@ fn parse_video_renderer(vr: &Value) -> Option<VideoItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_references() {
+        let id = "UC01234567890123456789_-";
+        for input in [
+            id.to_owned(),
+            format!("https://www.youtube.com/channel/{id}/videos"),
+            format!("youtube.com/feeds/videos.xml?channel_id={id}&a=b"),
+        ] {
+            assert_eq!(resolve_channel(&input, None).unwrap(), id);
+        }
+        for invalid in [
+            "@",
+            "UCshort",
+            "https://youtube.com/watch?v=abc",
+            "https://youtube.com.example/@abc",
+        ] {
+            assert!(resolve_channel(invalid, None).is_err());
+        }
+        let reply = json!({"endpoint":{"browseEndpoint":{"browseId":id}}});
+        assert_eq!(resolved_id(&reply).unwrap(), id);
+        assert!(
+            resolved_id(&json!({"endpoint":{"browseEndpoint":{"browseId":"FEhome"}}})).is_err()
+        );
+    }
 
     #[test]
     fn search_pagination() {

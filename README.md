@@ -86,12 +86,25 @@ ytc "https://youtu.be/..."   # play a direct URL (YouTube or any yt-dlp site)
 ytc --doctor                 # verify dependencies and terminal preview support
 ```
 
+### Local subscriptions
+
+```bash
+ytc --import subscriptions.csv
+ytc --import subscriptions.opml
+ytc --subscribe @YouTube
+ytc --subscribe "https://www.youtube.com/channel/UCBR8-60-B28hp2BmDPdntcQ"
+```
+
+Import merges subscriptions by channel ID and keeps existing names. It accepts YouTube Takeout CSV and NewPipe or FreeTube OPML. Channel IDs work offline. Handles, `/c/` and `/user/` links use InnerTube. In tab `7`, press `Enter` to open a channel or `x` to unsubscribe.
+
 ### CLI Flags
 
 | Flag | Description |
 | :--- | :--- |
 | `-a` | Audio-only mode |
 | `-c` | Continue the last watched video from its saved timestamp |
+| `--import <file>` | Import subscriptions from CSV or OPML |
+| `--subscribe <channel>` | Add a channel by URL, ID or `@handle` |
 | `-s` | Start on the Subscriptions RSS feed tab |
 | `-q <quality>` | Video quality (`best`, `1080`, `720`, `480`, `360`) |
 | `--lang <lang>` | UI language (`auto`, `en`, `ru`) |
@@ -109,10 +122,10 @@ ytc --doctor                 # verify dependencies and terminal preview support
 | `/` | Focus search bar (`Enter` to search, `Esc` to cancel) |
 | `j` / `k` (`↑` / `↓`), `g` / `G` | Move cursor / jump to top or bottom |
 | `L` | Load more InnerTube results (automatic at the end of the list) |
-| `Tab` / `Shift+Tab` / `1`–`6` | Switch tabs (`Search`, `Feed`, `History`, `Bookmarks`, `Queue`, `Downloads`) |
+| `Tab` / `Shift+Tab` / `1`–`7` | Switch tabs (`Search`, `Feed`, `History`, `Bookmarks`, `Queue`, `Downloads`, `Subscriptions`) |
 | `Enter` | Play selected video (auto-resumes saved position) |
 | `a` | Add selected video to playback queue |
-| `x` | Remove selected item from queue |
+| `x` | Remove from queue or unsubscribe in Subscriptions |
 | `b` | Toggle bookmark |
 | `S` | Subscribe / unsubscribe to selected video's channel |
 | `c` | Browse selected video's channel |

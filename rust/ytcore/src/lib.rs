@@ -90,6 +90,14 @@ pub unsafe extern "C" fn ytcore_search_page(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn ytcore_resolve_channel(
+    input: *const c_char,
+    proxy: *const c_char,
+) -> *mut c_char {
+    guard_ffi(|| innertube::resolve_channel(&cstr_to_string(input), Some(&cstr_to_string(proxy))))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn ytcore_fetch_rss(
     channel_ids_json: *const c_char,
     proxy: *const c_char,

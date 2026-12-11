@@ -59,12 +59,24 @@ func (m *Model) renderHeader() string {
 
 	topRow := lipgloss.JoinHorizontal(lipgloss.Center, strings.Join(tabs, " "), "  ", modeBadge)
 
+	if lipgloss.Width(topRow) > m.width {
+		var compact []string
+		for i, name := range m.str.tabs {
+			if Tab(i) == m.tab {
+				compact = append(compact, styleTabActive.Render(name))
+			} else {
+				compact = append(compact, styleDim.Render(fmt.Sprint(i+1)))
+			}
+		}
+		topRow = strings.Join(compact, " ") + "  " + modeBadge
+	}
+
 	searchLabel := styleDim.Render(" / ")
 	if m.searchMode {
 		searchLabel = styleAccent.Render(" / ")
 	}
 	loadingPart := ""
-	if m.loading || m.loadingMore {
+	if m.loading || m.loadingMore || m.loadingFeed {
 		loadingPart = " " + m.spinner.View()
 	}
 	searchRow := searchLabel + m.input.View() + loadingPart
@@ -99,7 +111,7 @@ func (m *Model) renderList(innerW int) string {
 		switch m.tab {
 		case TabSearch:
 			return styleDim.Render(m.str.emptySearch)
-		case TabFeed:
+		case TabFeed, TabSubscriptions:
 			return styleDim.Render(m.str.emptyFeed)
 		case TabHistory:
 			return styleDim.Render(m.str.emptyHistory)
@@ -136,6 +148,13 @@ func (m *Model) formatRow(idx, maxW int) string {
 		prefix = "▸ "
 	}
 
+	if m.tab == TabSubscriptions {
+		sub := m.subscriptions[idx]
+		if sub.ChannelName == sub.ChannelID {
+			return truncate(prefix+sub.ChannelID, maxW)
+		}
+		return truncate(prefix+sub.ChannelName+"  "+sub.ChannelID, maxW)
+	}
 	if m.tab == TabDownloads {
 		dl := m.downloads[idx]
 		tag := "[WAIT]"
@@ -189,6 +208,13 @@ func (m *Model) formatRow(idx, maxW int) string {
 }
 
 func (m *Model) renderDetailPane(innerW, maxLines int) string {
+	if m.tab == TabSubscriptions {
+		if m.currentLen() == 0 {
+			return ""
+		}
+		sub := m.subscriptions[m.cursors[m.tab]]
+		return strings.Join([]string{styleAccent.Render(truncate(sub.ChannelName, innerW)), sub.ChannelID, sub.AddedAt.Format("2006-01-02"), "", m.str.subHint}, "\n")
+	}
 	v, ok := m.selectedVideo()
 	if !ok {
 		return styleDim.Render(m.str.selectVideo)

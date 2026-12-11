@@ -24,6 +24,8 @@ const version = "0.1.1"
 
 func main() {
 	var (
+		flagImport     string
+		flagSubscribe  string
 		flagAudio      bool
 		flagContinue   bool
 		flagFeed       bool
@@ -50,6 +52,8 @@ func main() {
 	flag.BoolVar(&flagShowShorts, "shorts", false, "show YouTube Shorts")
 	flag.BoolVar(&flagDoctor, "doctor", false, "check dependencies, terminal preview support, and paths")
 	flag.BoolVar(&flagVersion, "version", false, "print version and config/data paths")
+	flag.StringVar(&flagImport, "import", "", "import subscriptions from YouTube Takeout CSV or OPML")
+	flag.StringVar(&flagSubscribe, "subscribe", "", "subscribe to a YouTube channel URL, ID or @handle")
 	flag.Parse()
 
 	if flagVersion {
@@ -69,11 +73,6 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	}
-
-	if err := provider.CheckDependencies(); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
 	}
 
 	cfg, err := config.Load()
@@ -114,6 +113,19 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
+
+	if flagImport != "" || flagSubscribe != "" {
+		if err := manageSubscriptions(store, flagImport, flagSubscribe, cfg.Proxy); err != nil {
+			fmt.Fprintln(os.Stderr, "Subscription error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if err := provider.CheckDependencies(); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
 
 	prov := provider.New(cfg)
 	ctrl := player.NewController(cfg, store)

@@ -247,3 +247,35 @@ func (s *Store) ListBookmarks() ([]models.VideoItem, error) {
 	}
 	return out, rows.Err()
 }
+
+// ImportSubscriptions keeps existing names and subscription dates.
+func (s *Store) ImportSubscriptions(subs []models.Subscription) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`INSERT INTO subscriptions (channel_id, channel_name, added_at)
+        VALUES (?, ?, ?) ON CONFLICT(channel_id) DO NOTHING`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	now := time.Now().Unix()
+	added := 0
+	for _, sub := range subs {
+		res, err := stmt.Exec(sub.ChannelID, sub.ChannelName, now)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		added += int(n)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return added, nil
+}

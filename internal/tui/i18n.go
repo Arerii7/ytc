@@ -1,7 +1,7 @@
 package tui
 
 type uiStrings struct {
-	tabs             [6]string
+	tabs             [tabCount]string
 	initMsg          string
 	searchHint       string
 	startupStatus    string
@@ -51,6 +51,7 @@ type uiStrings struct {
 	emptyFeed        string
 	emptyHistory     string
 	emptyBookmarks   string
+	subHint          string
 	emptyQueue       string
 	emptyDownloads   string
 	selectVideo      string
@@ -70,7 +71,8 @@ type uiStrings struct {
 func getStrings(lang string) uiStrings {
 	if lang == "ru" {
 		return uiStrings{
-			tabs:             [6]string{"1:Поиск", "2:Лента", "3:История", "4:Закладки", "5:Очередь", "6:Загрузки"},
+			tabs:             [tabCount]string{"1:Поиск", "2:Лента", "3:История", "4:Закладки", "5:Очередь", "6:Загрузки", "7:Подписки"},
+			subHint:          "Enter открыть канал · x отписаться",
 			initMsg:          "Инициализация ytc...",
 			searchHint:       "Поиск YouTube (Enter — искать, Esc — назад)...",
 			startupStatus:    "Нажми / для поиска, ? для справки",
@@ -140,12 +142,12 @@ func getStrings(lang string) uiStrings {
     /                 Поиск YouTube
     j / k  (↑ / ↓)    Вверх / вниз по списку
     g / G             В начало / конец списка
-    Tab / 1..6        Переключение вкладок (Search, Feed, History, Bookmarks, Queue, Downloads)
+    Tab / 1..7        Переключение вкладок (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions)
 
   Действия с видео:
     Enter             Воспроизвести (с автопродолжением с места остановки)
     a                 Добавить в очередь воспроизведения
-    x                 Удалить выбранный элемент (во вкладке Queue)
+    x                 Удалить из очереди или отписаться во вкладке Подписки
     b                 Добавить / убрать из закладок
     S                 Подписаться / отписаться на канал (RSS-лента)
     c                 Открыть видео канала выбранного ролика
@@ -172,7 +174,8 @@ func getStrings(lang string) uiStrings {
 	}
 
 	return uiStrings{
-		tabs:             [6]string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads"},
+		tabs:             [tabCount]string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads", "7:Subscriptions"},
+		subHint:          "Enter open channel · x unsubscribe",
 		initMsg:          "Initializing ytc...",
 		searchHint:       "Search YouTube (Enter to search, Esc to cancel)...",
 		startupStatus:    "Press / to search, ? for help",
@@ -242,12 +245,12 @@ func getStrings(lang string) uiStrings {
     /                 Search YouTube
     j / k  (↑ / ↓)    Move up / down
     g / G             Jump to top / bottom
-    Tab / 1..6        Switch tabs (Search, Feed, History, Bookmarks, Queue, Downloads)
+    Tab / 1..7        Switch tabs (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions)
 
   Video actions:
     Enter             Play selected video (auto-resumes saved timestamp)
     a                 Add to playback queue
-    x                 Remove selected item (in Queue tab)
+    x                 Remove from queue or unsubscribe in Subscriptions
     b                 Toggle bookmark
     S                 Subscribe / unsubscribe to channel (RSS feed)
     c                 Open selected video's channel

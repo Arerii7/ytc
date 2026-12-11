@@ -30,6 +30,8 @@ const (
 	TabBookmarks
 	TabQueue
 	TabDownloads
+	TabSubscriptions
+	tabCount
 )
 
 var searchFilters = []string{"relevance", "date", "views", "long", "medium", "short"}
@@ -48,6 +50,7 @@ type searchDoneMsg struct {
 }
 
 type feedDoneMsg struct {
+	seq   int
 	items []models.VideoItem
 	err   error
 }
@@ -104,20 +107,23 @@ type Model struct {
 	status  string
 
 	// Tab data + cursors
-	searchItems []models.VideoItem
-	searchSeq   int
-	remaining   models.SearchPage
-	loadingMore bool
-	feedItems   []models.VideoItem
-	histEntries []models.HistoryEntry
-	bookmarks   []models.VideoItem
-	queueItems  []models.VideoItem
-	downloads   []models.DownloadTask
-	dlMu        sync.Mutex
-	dlUpdates   chan downloadUpdateMsg
+	searchItems   []models.VideoItem
+	searchSeq     int
+	remaining     models.SearchPage
+	loadingMore   bool
+	feedItems     []models.VideoItem
+	subscriptions []models.Subscription
+	feedSeq       int
+	loadingFeed   bool
+	histEntries   []models.HistoryEntry
+	bookmarks     []models.VideoItem
+	queueItems    []models.VideoItem
+	downloads     []models.DownloadTask
+	dlMu          sync.Mutex
+	dlUpdates     chan downloadUpdateMsg
 
-	cursors [6]int
-	offsets [6]int
+	cursors [tabCount]int
+	offsets [tabCount]int
 
 	// Preview cache in memory
 	previews       map[string]string
@@ -163,6 +169,7 @@ func NewModel(cfg config.Config, store *storage.Store, prov *provider.Provider, 
 	}
 
 	m.reloadLocalTabs()
+	m.reloadSubscriptions()
 	return m
 }
 
@@ -177,7 +184,6 @@ func (m *Model) Init() tea.Cmd {
 		m.status = m.str.searching + m.initQuery
 		cmds = append(cmds, m.doSearchCmd(m.initQuery))
 	} else if m.tab == TabFeed {
-		m.loading = true
 		m.status = m.str.loadingRSS
 		cmds = append(cmds, m.doFetchFeedCmd())
 	} else if m.tab == TabSearch {
@@ -261,22 +267,25 @@ func (m *Model) atListEndCmd() tea.Cmd {
 }
 
 func (m *Model) doFetchFeedCmd() tea.Cmd {
+	m.loadingFeed = true
+	m.feedSeq++
+	seq := m.feedSeq
 	store := m.store
 	proxy := m.cfg.Proxy
 	return func() tea.Msg {
 		subs, err := store.ListSubscriptions()
 		if err != nil {
-			return feedDoneMsg{err: err}
+			return feedDoneMsg{seq: seq, err: err}
 		}
 		if len(subs) == 0 {
-			return feedDoneMsg{items: nil}
+			return feedDoneMsg{seq: seq, items: nil}
 		}
 		ids := make([]string, 0, len(subs))
 		for _, s := range subs {
 			ids = append(ids, s.ChannelID)
 		}
 		items, err := core.FetchRSS(ids, proxy)
-		return feedDoneMsg{items: items, err: err}
+		return feedDoneMsg{seq: seq, items: items, err: err}
 	}
 }
 
@@ -389,6 +398,25 @@ func (m *Model) leftPaneWidth() int {
 	return (m.width * 60) / 100
 }
 
+func (m *Model) invalidateFeed() {
+	m.feedSeq++
+	m.loadingFeed = false
+	m.feedItems = nil
+	m.cursors[TabFeed], m.offsets[TabFeed] = 0, 0
+}
+
+func (m *Model) reloadSubscriptions() {
+	if m.store != nil && m.tab == TabSubscriptions {
+		subs, err := m.store.ListSubscriptions()
+		if err != nil {
+			m.status = m.str.subErr + err.Error()
+		} else {
+			m.subscriptions = subs
+		}
+		m.clampCursor()
+	}
+}
+
 func (m *Model) reloadLocalTabs() {
 	if m.store != nil {
 		if h, err := m.store.ListHistory(100); err == nil {
@@ -416,6 +444,8 @@ func (m *Model) currentLen() int {
 		return len(m.bookmarks)
 	case TabQueue:
 		return len(m.queueItems)
+	case TabSubscriptions:
+		return len(m.subscriptions)
 	case TabDownloads:
 		return len(m.downloads)
 	default:
@@ -580,7 +610,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.maybeRenderPreviewCmd()
 
 	case feedDoneMsg:
-		m.loading = false
+		if msg.seq != m.feedSeq {
+			return m, nil
+		}
+		m.loadingFeed = false
 		if msg.err != nil {
 			m.status = m.str.rssErr + msg.err.Error()
 			return m, nil
@@ -712,9 +745,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Tabs
 	case "tab":
-		return m.switchTab((m.tab + 1) % 6)
+		return m.switchTab((m.tab + 1) % tabCount)
 	case "shift+tab":
-		return m.switchTab((m.tab + 5) % 6)
+		return m.switchTab((m.tab + tabCount - 1) % tabCount)
 	case "1":
 		return m.switchTab(TabSearch)
 	case "2":
@@ -727,6 +760,8 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.switchTab(TabQueue)
 	case "6":
 		return m.switchTab(TabDownloads)
+	case "7":
+		return m.switchTab(TabSubscriptions)
 
 	// List movement
 	case "L":
@@ -757,6 +792,12 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Actions on selected video
 	case "enter":
+		if m.tab == TabSubscriptions && m.currentLen() > 0 {
+			sub := m.subscriptions[m.cursors[m.tab]]
+			m.loading = true
+			m.status = m.str.loadingChan + sub.ChannelName
+			return m, m.doFetchChannelCmd(sub.ChannelID, sub.ChannelName)
+		}
 		v, ok := m.selectedVideo()
 		if !ok {
 			return m, nil
@@ -783,6 +824,16 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.status = m.str.queued + truncate(v.Title, 45)
 		}
 	case "x":
+		if m.tab == TabSubscriptions && m.currentLen() > 0 {
+			sub := m.subscriptions[m.cursors[m.tab]]
+			if err := m.store.RemoveSubscription(sub.ChannelID); err != nil {
+				m.status = m.str.subErr + err.Error()
+				return m, nil
+			}
+			m.invalidateFeed()
+			m.status = m.str.subRemoved + sub.ChannelName
+			m.reloadSubscriptions()
+		}
 		if m.tab == TabQueue && m.currentLen() > 0 {
 			m.ctrl.RemoveFromQueue(m.cursors[TabQueue])
 			m.reloadLocalTabs()
@@ -811,6 +862,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		subbed, err := m.store.ToggleSubscription(v.ChannelID, v.Channel)
+		if err == nil && m.tab != TabFeed {
+			m.invalidateFeed()
+		}
 		if err != nil {
 			m.status = m.str.subErr + err.Error()
 		} else if subbed {
@@ -858,12 +912,12 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "r":
 		if m.tab == TabFeed {
-			m.loading = true
 			m.status = m.str.refreshingRSS
 			return m, m.doFetchFeedCmd()
 		}
-		m.reloadLocalTabs()
 		m.status = m.str.refreshed
+		m.reloadLocalTabs()
+		m.reloadSubscriptions()
 
 		// Player controls
 	case "Q":
@@ -913,10 +967,10 @@ func (m *Model) UsedKitty() bool {
 
 func (m *Model) switchTab(t Tab) (tea.Model, tea.Cmd) {
 	m.tab = t
+	m.reloadSubscriptions()
 	m.reloadLocalTabs()
 	m.clampCursor()
-	if t == TabFeed && len(m.feedItems) == 0 && !m.loading {
-		m.loading = true
+	if t == TabFeed && len(m.feedItems) == 0 && !m.loadingFeed {
 		m.status = m.str.loadingRSS
 		return m, m.doFetchFeedCmd()
 	}
