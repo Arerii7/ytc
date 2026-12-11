@@ -45,8 +45,8 @@ fn to_c_json<T: Serialize>(res: Result<T, String>) -> *mut c_char {
 }
 
 fn guard_ffi<T: Serialize, F: FnOnce() -> Result<T, String>>(f: F) -> *mut c_char {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(res) => to_c_json(res),
+    match catch_unwind(AssertUnwindSafe(|| to_c_json(f()))) {
+        Ok(ptr) => ptr,
         Err(_) => to_c_json::<T>(Err("panic inside ytcore".to_string())),
     }
 }
@@ -154,5 +154,28 @@ pub unsafe extern "C" fn ytcore_render_preview(
 pub unsafe extern "C" fn ytcore_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         drop(CString::from_raw(ptr));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serialization_panic_returns_owned_error() {
+        struct Broken;
+        impl Serialize for Broken {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                panic!("serializer failed")
+            }
+        }
+        let ptr = guard_ffi(|| Ok(Broken));
+        assert!(!ptr.is_null());
+        unsafe {
+            let response = cstr_to_string(ptr);
+            ytcore_free_string(ptr);
+            ytcore_free_string(std::ptr::null_mut());
+            assert!(response.contains("panic inside ytcore"));
+        }
     }
 }

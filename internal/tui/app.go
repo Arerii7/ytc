@@ -64,6 +64,7 @@ type channelDoneMsg struct {
 }
 
 type previewDoneMsg struct {
+	epoch    int
 	videoID  string
 	transmit string
 	art      string
@@ -125,6 +126,9 @@ type Model struct {
 	bookmarks     []models.VideoItem
 	queueItems    []models.VideoItem
 	downloads     []models.DownloadTask
+	ctx           context.Context
+	cancel        context.CancelFunc
+	dlWG          sync.WaitGroup
 	dlMu          sync.Mutex
 	dlUpdates     chan downloadUpdateMsg
 
@@ -134,6 +138,7 @@ type Model struct {
 	// Preview cache in memory
 	previews       map[string]string
 	previewPending string
+	previewEpoch   int
 	previewSeq     int
 
 	playerState   models.PlayerState
@@ -156,7 +161,10 @@ func NewModel(cfg config.Config, store *storage.Store, prov *provider.Provider, 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 
+	ctx, cancel := context.WithCancel(context.Background())
 	m := &Model{
+		ctx:        ctx,
+		cancel:     cancel,
 		cfg:        cfg,
 		str:        str,
 		store:      store,
@@ -183,7 +191,7 @@ func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{
 		m.spinner.Tick,
 		tickPlayerCmd(),
-		waitDownloadCmd(m.dlUpdates),
+		waitDownloadCmd(m.ctx, m.dlUpdates),
 	}
 	if m.initQuery != "" {
 		m.loading = true
@@ -206,9 +214,23 @@ func tickPlayerCmd() tea.Cmd {
 	})
 }
 
-func waitDownloadCmd(ch <-chan downloadUpdateMsg) tea.Cmd {
+// Close stops the workers even if Bubble Tea has stopped consuming events.
+// Serialize cancellation with worker registration, never close a producer channel.
+func (m *Model) Close() {
+	m.dlMu.Lock()
+	m.cancel()
+	m.dlMu.Unlock()
+	m.dlWG.Wait()
+}
+
+func waitDownloadCmd(ctx context.Context, ch <-chan downloadUpdateMsg) tea.Cmd {
 	return func() tea.Msg {
-		return <-ch
+		select {
+		case <-ctx.Done():
+			return nil
+		case msg := <-ch:
+			return msg
+		}
 	}
 }
 
@@ -234,8 +256,11 @@ func (m *Model) searchPageCmd(query, token string) tea.Cmd {
 	hideShorts := m.hideShorts
 	prov := m.prov
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(m.ctx, 20*time.Second)
 		defer cancel()
+		if ctx.Err() != nil {
+			return nil
+		}
 		page, backend, err := prov.SearchPage(ctx, query, filter, token, hideShorts)
 		return searchDoneMsg{seq: seq, more: token != "", page: page, backend: backend, err: err}
 	}
@@ -283,6 +308,9 @@ func (m *Model) doFetchFeedCmd() tea.Cmd {
 	store := m.store
 	proxy := m.cfg.Proxy
 	return func() tea.Msg {
+		if m.ctx.Err() != nil {
+			return nil
+		}
 		subs, err := store.ListSubscriptions()
 		if err != nil {
 			return feedDoneMsg{seq: seq, err: err}
@@ -304,7 +332,7 @@ func (m *Model) doFetchChannelCmd(channelID, channelName string) tea.Cmd {
 	seq := m.searchSeq
 	prov := m.prov
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(m.ctx, 20*time.Second)
 		defer cancel()
 		items, err := prov.FetchChannelVideos(ctx, channelID, 25)
 		return channelDoneMsg{seq: seq, channel: channelName, items: items, err: err}
@@ -352,6 +380,7 @@ func (m *Model) maybeRenderPreviewCmd() tea.Cmd {
 	}
 
 	m.previewPending = v.ID
+	epoch := m.previewEpoch
 	url := v.Thumbnail
 	vid := v.ID
 	cacheDir := m.cacheDir
@@ -359,11 +388,14 @@ func (m *Model) maybeRenderPreviewCmd() tea.Cmd {
 	proxy := m.cfg.Proxy
 
 	return func() tea.Msg {
+		if m.ctx.Err() != nil {
+			return nil
+		}
 		res, err := core.RenderPreview(url, vid, cacheDir, uint32(pw), uint32(ph), proto, proxy)
 		if err != nil {
-			return previewDoneMsg{videoID: vid}
+			return previewDoneMsg{epoch: epoch, videoID: vid}
 		}
-		return previewDoneMsg{videoID: vid, transmit: res.Transmit, art: res.Display}
+		return previewDoneMsg{epoch: epoch, videoID: vid, transmit: res.Transmit, art: res.Display}
 	}
 }
 
@@ -524,6 +556,12 @@ func (m *Model) visibleRows() int {
 }
 
 func (m *Model) startDownload(v models.VideoItem) {
+	m.dlMu.Lock()
+	defer m.dlMu.Unlock()
+	ctx := m.ctx
+	if ctx.Err() != nil {
+		return
+	}
 	id := fmt.Sprintf("%s-%d", v.ID, time.Now().UnixNano())
 	task := models.DownloadTask{
 		ID:        id,
@@ -537,27 +575,31 @@ func (m *Model) startDownload(v models.VideoItem) {
 	prov := m.prov
 	audio := m.audioOnly
 	ch := m.dlUpdates
-	go func() {
-		path, err := prov.Download(context.Background(), v, audio, func(pct float64) {
+	m.dlWG.Go(func() {
+		path, err := prov.Download(ctx, v, audio, func(pct float64) {
 			select {
 			case ch <- downloadUpdateMsg{id: id, status: models.DownloadRunning, progress: pct}:
 			default:
 			}
 		})
+		result := downloadUpdateMsg{id: id, status: models.DownloadDone, progress: 100, path: path}
 		if err != nil {
-			ch <- downloadUpdateMsg{id: id, status: models.DownloadFailed, err: err.Error()}
-			return
+			result = downloadUpdateMsg{id: id, status: models.DownloadFailed, err: err.Error()}
 		}
-		ch <- downloadUpdateMsg{id: id, status: models.DownloadDone, progress: 100, path: path}
-	}()
+		select {
+		case ch <- result:
+		case <-ctx.Done():
+		}
+	})
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		if msg.Width != m.width || msg.Height != m.height {
-			m.previews = make(map[string]string)
-			m.previewPending = ""
+			m.previewEpoch++
+			// The old request still owns the single preview slot until it returns.
+			clear(m.previews)
 		}
 		m.width = msg.Width
 		m.height = msg.Height
@@ -697,16 +739,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.maybeRenderPreviewCmd()
 
 	case previewDoneMsg:
-		if m.previewPending == msg.videoID {
-			m.previewPending = ""
+		if m.previewPending != msg.videoID {
+			return m, nil
+		}
+		m.previewPending = ""
+		if msg.epoch != m.previewEpoch {
+			return m, m.maybeRenderPreviewCmd()
 		}
 		if msg.transmit != "" {
 			_, _ = os.Stdout.WriteString(msg.transmit)
 			m.usedKitty = true
 		}
-		if msg.art != "" {
-			m.previews[msg.videoID] = msg.art
+		// Cache failures too: catch-up must not retry the same broken URL forever.
+		if len(m.previews) >= 128 {
+			clear(m.previews)
 		}
+		m.previews[msg.videoID] = msg.art
 		// If user scrolled to another video while this preview was loading, catch up immediately.
 		return m, m.maybeRenderPreviewCmd()
 
@@ -729,7 +777,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		return m, waitDownloadCmd(m.dlUpdates)
+		return m, waitDownloadCmd(m.ctx, m.dlUpdates)
 
 	case tea.KeyMsg:
 		if m.details != nil {
@@ -993,6 +1041,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.status = m.str.shortsShown
 		}
 	case "r":
+		if m.tab == TabFeed && m.loadingFeed {
+			return m, nil
+		}
 		if m.tab == TabFeed {
 			m.status = m.str.refreshingRSS
 			return m, m.doFetchFeedCmd()

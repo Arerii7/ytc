@@ -8,6 +8,8 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 const MAX_CACHE_FILES: usize = 250;
+const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+static CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // Official Kitty Graphics Protocol Unicode Placeholder combining diacritics (rows/cols 0..29).
 const KITTY_DIACRITICS: &[char] = &[
@@ -41,6 +43,10 @@ pub fn render_preview_from_url(
         });
     }
 
+    // Bound allocations and cell-to-pixel arithmetic for all FFI callers.
+    if width > 512 || height > 256 {
+        return Err("preview dimensions too large".into());
+    }
     let bytes = load_or_fetch_bytes(url, cache_key, cache_dir, proxy)?;
     let img = image::load_from_memory(&bytes)
         .map_err(|e| format!("thumbnail decode failed: {e}"))?;
@@ -147,8 +153,12 @@ fn load_or_fetch_bytes(
         let dir = Path::new(cache_dir);
         let _ = fs::create_dir_all(dir);
         let path = dir.join(format!("{}.img", sanitize_key(cache_key)));
-        if let Ok(data) = fs::read(&path) {
-            if !data.is_empty() {
+        let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(file) = fs::File::open(&path) {
+            let mut data = Vec::new();
+            if file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut data).is_ok()
+                && !data.is_empty() && data.len() as u64 <= MAX_IMAGE_BYTES
+            {
                 return Ok(data);
             }
         }
@@ -166,11 +176,15 @@ fn load_or_fetch_bytes(
     let mut data = Vec::with_capacity(64 * 1024);
     use std::io::Read;
     resp.into_reader()
-        .take(5 * 1024 * 1024)
+        .take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut data)
         .map_err(|e| format!("thumbnail read failed: {e}"))?;
 
+    if data.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("thumbnail too large".into());
+    }
     if let Some(path) = cache_path {
+        let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = fs::write(&path, &data);
         if let Some(parent) = path.parent() {
             prune_cache(parent);

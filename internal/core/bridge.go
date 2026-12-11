@@ -19,6 +19,17 @@ import (
 	"github.com/Arerii7/ytc/internal/models"
 )
 
+// Inputs are borrowed by Rust for the duration of a call. Embedded NUL
+// would silently truncate a value before CStr::from_ptr can validate it.
+func checkStrings(values ...string) error {
+	for _, v := range values {
+		if strings.ContainsRune(v, 0) {
+			return errors.New("ytcore input contains NUL")
+		}
+	}
+	return nil
+}
+
 type ffiEnvelope[T any] struct {
 	OK    bool   `json:"ok"`
 	Data  T      `json:"data"`
@@ -47,6 +58,9 @@ func decodeEnvelope[T any](ptr *C.char) (T, error) {
 }
 
 func Search(query, filter string, limit int, hideShorts bool, proxy string) ([]models.VideoItem, error) {
+	if err := checkStrings(query, filter, proxy); err != nil {
+		return nil, err
+	}
 	cq := C.CString(query)
 	defer C.free(unsafe.Pointer(cq))
 	cf := C.CString(filter)
@@ -64,6 +78,9 @@ func Search(query, filter string, limit int, hideShorts bool, proxy string) ([]m
 }
 
 func SearchPage(query, filter, continuation string, hideShorts bool, proxy string) (models.SearchPage, error) {
+	if err := checkStrings(query, filter, continuation, proxy); err != nil {
+		return models.SearchPage{}, err
+	}
 	cq := C.CString(query)
 	defer C.free(unsafe.Pointer(cq))
 	cf := C.CString(filter)
@@ -83,6 +100,12 @@ func SearchPage(query, filter, continuation string, hideShorts bool, proxy strin
 }
 
 func FetchRSS(channelIDs []string, proxy string) ([]models.VideoItem, error) {
+	if err := checkStrings(proxy); err != nil {
+		return nil, err
+	}
+	if len(channelIDs) == 0 {
+		return []models.VideoItem{}, nil
+	}
 	payload, err := json.Marshal(channelIDs)
 	if err != nil {
 		return nil, err
@@ -97,6 +120,9 @@ func FetchRSS(channelIDs []string, proxy string) ([]models.VideoItem, error) {
 }
 
 func FetchSponsorBlock(videoID string, categories []string, proxy string) ([]models.SponsorSegment, error) {
+	if err := checkStrings(videoID, proxy); err != nil {
+		return nil, err
+	}
 	catsJSON, err := json.Marshal(categories)
 	if err != nil {
 		return nil, err
@@ -113,6 +139,9 @@ func FetchSponsorBlock(videoID string, categories []string, proxy string) ([]mod
 }
 
 func RenderPreview(url, cacheKey, cacheDir string, width, height uint32, protocol, proxy string) (models.PreviewResult, error) {
+	if err := checkStrings(url, cacheKey, cacheDir, protocol, proxy); err != nil {
+		return models.PreviewResult{}, err
+	}
 	cu := C.CString(url)
 	defer C.free(unsafe.Pointer(cu))
 	ck := C.CString(cacheKey)
@@ -129,8 +158,8 @@ func RenderPreview(url, cacheKey, cacheDir string, width, height uint32, protoco
 }
 
 func ResolveChannel(input, proxy string) (string, error) {
-	if strings.ContainsRune(input, 0) {
-		return "", errors.New("invalid channel reference")
+	if err := checkStrings(input, proxy); err != nil {
+		return "", err
 	}
 	ref := C.CString(input)
 	defer C.free(unsafe.Pointer(ref))

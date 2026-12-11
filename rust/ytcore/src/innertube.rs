@@ -22,6 +22,7 @@ pub struct VideoItem {
 
 pub fn build_agent(proxy: Option<&str>, timeout_secs: u64) -> Result<ureq::Agent, String> {
     let mut builder = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(timeout_secs))
         .timeout_connect(Duration::from_secs(timeout_secs.min(10)))
         .timeout_read(Duration::from_secs(timeout_secs))
         .timeout_write(Duration::from_secs(timeout_secs))

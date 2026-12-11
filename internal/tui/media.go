@@ -36,7 +36,7 @@ func (m *Model) openPlaylist(url string, enqueue bool) tea.Cmd {
 		}
 		pending.cancel()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
 	req := &playlistRequest{url: url, tab: m.tab, seq: m.searchSeq, enqueue: enqueue, cancel: cancel}
 	m.pendingPlaylist = req
 	m.status = m.str.openingPlaylist
@@ -86,7 +86,7 @@ func (m *Model) openDetails(chapters bool) tea.Cmd {
 		panel.data = m.cachedDetails
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(m.ctx, 40*time.Second)
 	panel.cancel = cancel
 	prov := m.prov
 	return func() tea.Msg {

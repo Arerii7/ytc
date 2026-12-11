@@ -22,7 +22,9 @@ import (
 
 const version = "0.1.1"
 
-func main() {
+func main() { os.Exit(run()) }
+
+func run() int {
 	var (
 		flagImport     string
 		flagSubscribe  string
@@ -58,7 +60,7 @@ func main() {
 
 	if flagVersion {
 		fmt.Printf("ytc %s\nconfig: %s\ndata:   %s\ncache:  %s\n", version, config.ConfigPath(), config.DataDir(), config.CacheDir())
-		return
+		return 0
 	}
 
 	if flagDoctor {
@@ -70,15 +72,15 @@ func main() {
 			cfg.Language = flagLang
 		}
 		if err := provider.RunDoctor(os.Stdout, cfg); err != nil {
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Config load error:", err)
-		os.Exit(1)
+		return 1
 	}
 
 	if flagAudio {
@@ -110,21 +112,21 @@ func main() {
 	store, err := storage.Open(dbPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Database error:", err)
-		os.Exit(1)
+		return 1
 	}
 	defer store.Close()
 
 	if flagImport != "" || flagSubscribe != "" {
 		if err := manageSubscriptions(store, flagImport, flagSubscribe, cfg.Proxy); err != nil {
 			fmt.Fprintln(os.Stderr, "Subscription error:", err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	if err := provider.CheckDependencies(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+		return 1
 	}
 
 	prov := provider.New(cfg)
@@ -136,15 +138,15 @@ func main() {
 		last, err := store.LastWatched()
 		if err != nil || last == nil {
 			fmt.Fprintln(os.Stderr, "Watch history is empty.")
-			os.Exit(1)
+			return 1
 		}
 		fmt.Printf("▶ Resuming: %s (at %s)\n", last.Video.Title, provider.FormatDuration(int64(last.PositionSec)))
 		if err := ctrl.Play(last.Video, cfg.AudioOnly, true); err != nil {
 			fmt.Fprintln(os.Stderr, "Playback error:", err)
-			os.Exit(1)
+			return 1
 		}
 		waitUntilPlaybackEnds(ctrl)
-		return
+		return 0
 	}
 
 	query := strings.TrimSpace(strings.Join(flag.Args(), " "))
@@ -157,15 +159,15 @@ func main() {
 		cancel()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
+			return 1
 		}
 		fmt.Printf("▶ %s [%s]\n", v.Title, v.Channel)
 		if err := ctrl.Play(v, cfg.AudioOnly, true); err != nil {
 			fmt.Fprintln(os.Stderr, "Playback error:", err)
-			os.Exit(1)
+			return 1
 		}
 		waitUntilPlaybackEnds(ctrl)
-		return
+		return 0
 	}
 
 	// Mode 3: Full interactive TUI
@@ -178,15 +180,17 @@ func main() {
 		InitialTab:   initTab,
 	})
 
+	defer model.Close()
 	p := tea.NewProgram(model, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "TUI error:", err)
-		os.Exit(1)
+		return 1
 	}
 	if model.UsedKitty() {
 		// Clean up uploaded Kitty Graphics Protocol images from terminal memory.
 		_, _ = os.Stdout.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\")
 	}
+	return 0
 }
 
 func waitUntilPlaybackEnds(ctrl *player.Controller) {

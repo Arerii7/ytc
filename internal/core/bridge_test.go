@@ -42,3 +42,38 @@ func TestEmptySearchPage(t *testing.T) {
 		t.Fatalf("unexpected empty search page %+v, error %v", page, err)
 	}
 }
+
+func TestFFIRejectsTruncation(t *testing.T) {
+	if _, err := SearchPage("\x00discarded", "", "", false, ""); err == nil {
+		t.Fatal("truncated search")
+	}
+	if _, err := ResolveChannel("UC01234567890123456789_-\x00extra", ""); err == nil {
+		t.Fatal("truncated channel")
+	}
+	if _, err := RenderPreview("invalid", "", "", ^uint32(0), ^uint32(0), "ansi", ""); err == nil {
+		t.Fatal("oversized preview accepted")
+	}
+	if items, err := FetchRSS(nil, ""); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+}
+
+func TestConcurrentFFI(t *testing.T) {
+	for range 8 {
+		t.Run("roundtrip", func(t *testing.T) {
+			t.Parallel()
+			for range 100 {
+				const id = "UC01234567890123456789_-"
+				if got, err := ResolveChannel(id, ""); err != nil || got != id {
+					t.Fatal(got, err)
+				}
+				if _, err := ResolveChannel("UCbad", ""); err == nil {
+					t.Fatal("expected error")
+				}
+				if page, err := SearchPage("", "", "", true, ""); err != nil || len(page.Items) != 0 {
+					t.Fatal(page, err)
+				}
+			}
+		})
+	}
+}

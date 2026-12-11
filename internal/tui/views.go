@@ -240,8 +240,10 @@ func (m *Model) renderDetailPane(innerW, maxLines int) string {
 
 	var parts []string
 
-	if art, has := m.previews[v.ID]; has && art != "" {
-		parts = append(parts, art)
+	if art, has := m.previews[v.ID]; has {
+		if art != "" {
+			parts = append(parts, art)
+		}
 	} else if m.cfg.PreviewProtocol != "none" && v.Thumbnail != "" {
 		parts = append(parts, styleDim.Render(m.str.loadingPreview))
 	}

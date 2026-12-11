@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 
+/* Inputs are borrowed NUL-terminated strings. Each non-NULL JSON result
+ * belongs to the caller. Release it exactly once with ytcore_free_string,
+ * never libc free. No input pointers are retained after return. */
 char *ytcore_search(const char *query, const char *filter, int32_t limit, int32_t hide_shorts, const char *proxy);
 char *ytcore_search_page(const char *query, const char *filter, const char *continuation, int32_t hide_shorts, const char *proxy);
 char *ytcore_resolve_channel(const char *input, const char *proxy);

@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Arerii7/ytc/internal/config"
@@ -44,49 +47,54 @@ type ipcReply struct {
 	err  error
 }
 
+var nextControllerID atomic.Uint64
+
 type Controller struct {
-	mu              sync.Mutex
-	cfg             config.Config
-	store           *storage.Store
-	sockPath        string
-	cmd             *exec.Cmd
-	conn            net.Conn
-	audioOnly       bool
-	current         *models.VideoItem
-	pendingStartPos float64
-	queue           []models.VideoItem
-	segments        []models.SponsorSegment
-	lastSkipEnd     float64
-	state           models.PlayerState
-	nextReqID       int64
-	pendingReqs     map[int64]chan ipcReply
-	closed          bool
-	lastSavedAt     time.Time
-	loading         bool
-	idleCh          chan struct{}
+	workers          sync.WaitGroup
+	generation       uint64
+	fetchingSponsors bool
+	mu               sync.Mutex
+	cfg              config.Config
+	store            *storage.Store
+	sockPath         string
+	cmd              *exec.Cmd
+	conn             net.Conn
+	audioOnly        bool
+	current          *models.VideoItem
+	pendingStartPos  float64
+	queue            []models.VideoItem
+	segments         []models.SponsorSegment
+	lastSkipEnd      float64
+	state            models.PlayerState
+	nextReqID        int64
+	pendingReqs      map[int64]chan ipcReply
+	closed           bool
+	lastSavedAt      time.Time
+	loading          bool
+	idleCh           chan struct{}
 }
 
 func NewController(cfg config.Config, store *storage.Store) *Controller {
+	cfg.SponsorCategories = slices.Clone(cfg.SponsorCategories)
+	cfg.ExtraMpvArgs = slices.Clone(cfg.ExtraMpvArgs)
 	return &Controller{
 		cfg:         cfg,
 		store:       store,
-		sockPath:    filepath.Join(os.TempDir(), fmt.Sprintf("ytc-mpv-%d.sock", os.Getpid())),
+		sockPath:    filepath.Join(os.TempDir(), fmt.Sprintf("ytc-mpv-%d-%d.sock", os.Getpid(), nextControllerID.Add(1))),
 		pendingReqs: make(map[int64]chan ipcReply),
 	}
 }
 
 func (c *Controller) Close() {
 	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
+	if !c.closed {
+		c.closed = true
+		c.stopLocked()
+		c.queue = nil
 	}
-	c.closed = true
-	c.saveCurrentPositionLocked()
-	c.killProcessLocked()
-	c.notifyIdleLocked()
-	_ = os.Remove(c.sockPath)
 	c.mu.Unlock()
+	// Readers need mu to exit. No new workers can start once closed.
+	c.workers.Wait()
 }
 
 func (c *Controller) Play(video models.VideoItem, audioOnly bool, resume bool) error {
@@ -116,6 +124,8 @@ func (c *Controller) playLocked(video models.VideoItem, audioOnly, resume bool, 
 	if c.closed {
 		return errors.New("player controller is closed")
 	}
+	c.generation++
+	generation := c.generation
 	c.saveCurrentPositionLocked()
 
 	if resume && c.store != nil && video.ID != "" && !video.IsLive {
@@ -126,29 +136,31 @@ func (c *Controller) playLocked(video models.VideoItem, audioOnly, resume bool, 
 		}
 	}
 
-	// Start or restart mpv if needed (or if video/audio mode changed).
-	if c.conn == nil || c.audioOnly != audioOnly {
+	// sendCommandLocked releases mu. A newer Play, Stop or Close owns
+	// the controller when it returns, even if a successful reply raced it.
+	for attempt := 0; attempt < 2; attempt++ {
+		if c.conn == nil || c.audioOnly != audioOnly {
+			c.killProcessLocked()
+			if err := c.startProcessLocked(audioOnly); err != nil {
+				c.finishPlaybackLocked()
+				return err
+			}
+		}
+		c.pendingStartPos = startPos
+		c.loading = true
+		_, err := c.sendCommandLocked("loadfile", video.URL, "replace")
+		if generation != c.generation {
+			return errors.New("playback interrupted")
+		}
+		if err == nil {
+			break
+		}
+		if c.conn == nil || attempt == 1 {
+			c.killProcessLocked()
+			c.finishPlaybackLocked()
+			return fmt.Errorf("mpv loadfile failed: %w", err)
+		}
 		c.killProcessLocked()
-		if err := c.startProcessLocked(audioOnly); err != nil {
-			return err
-		}
-	}
-
-	c.pendingStartPos = startPos
-	c.loading = true
-
-	// Version-safe loadfile: seek happens reliably on the file-loaded event.
-	if _, err := c.sendCommandLocked("loadfile", video.URL, "replace"); err != nil {
-		// Retry once after clean restart if mpv exited externally.
-		c.killProcessLocked()
-		if err2 := c.startProcessLocked(audioOnly); err2 != nil {
-			c.loading = false
-			return err2
-		}
-		if _, err2 := c.sendCommandLocked("loadfile", video.URL, "replace"); err2 != nil {
-			c.loading = false
-			return fmt.Errorf("mpv loadfile failed: %w", err2)
-		}
 	}
 
 	vCopy := video
@@ -170,8 +182,9 @@ func (c *Controller) playLocked(video models.VideoItem, audioOnly, resume bool, 
 		_ = c.store.RecordWatch(video, startPos)
 	}
 
-	if c.cfg.SponsorBlock && video.ID != "" && !video.IsLive {
-		go c.loadSponsorSegments(video.ID)
+	if c.cfg.SponsorBlock && video.ID != "" && !video.IsLive && !c.fetchingSponsors {
+		c.fetchingSponsors = true
+		c.workers.Go(func() { c.loadSponsorSegments(&vCopy) })
 	}
 
 	return nil
@@ -199,15 +212,22 @@ func (c *Controller) notifyIdleLocked() {
 	}
 }
 
-func (c *Controller) loadSponsorSegments(videoID string) {
-	segs, err := core.FetchSponsorBlock(videoID, c.cfg.SponsorCategories, c.cfg.Proxy)
-	if err != nil || len(segs) == 0 {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.current != nil && c.current.ID == videoID {
-		c.segments = segs
+// Keep at most one native request in flight when rapidly skipping videos.
+func (c *Controller) loadSponsorSegments(video *models.VideoItem) {
+	for {
+		segs, err := core.FetchSponsorBlock(video.ID, c.cfg.SponsorCategories, c.cfg.Proxy)
+		c.mu.Lock()
+		if c.current == video && c.state.Active && err == nil {
+			c.segments = segs
+		}
+		next := c.current
+		if next == video || next == nil || !c.state.Active || next.ID == "" || next.IsLive {
+			c.fetchingSponsors = false
+			c.mu.Unlock()
+			return
+		}
+		video = next
+		c.mu.Unlock()
 	}
 }
 
@@ -238,22 +258,28 @@ func (c *Controller) RemoveFromQueue(index int) {
 	if index < 0 || index >= len(c.queue) {
 		return
 	}
-	c.queue = append(c.queue[:index], c.queue[index+1:]...)
+	c.queue = slices.Delete(c.queue, index, index+1)
 	c.state.QueueLen = len(c.queue)
 }
 
 func (c *Controller) Next() error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nextLocked()
+}
+
+func (c *Controller) nextLocked() error {
 	if len(c.queue) == 0 {
-		c.mu.Unlock()
 		return nil
 	}
 	next := c.queue[0]
+	c.queue[0] = models.VideoItem{}
 	c.queue = c.queue[1:]
+	if len(c.queue) == 0 {
+		c.queue = nil
+	}
 	c.state.QueueLen = len(c.queue)
-	audio := c.audioOnly
-	c.mu.Unlock()
-	return c.Play(next, audio, true)
+	return c.playLocked(next, c.audioOnly, true, 0)
 }
 
 func (c *Controller) TogglePause() error {
@@ -289,12 +315,23 @@ func (c *Controller) AdjustVolume(delta float64) error {
 func (c *Controller) Stop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.stopLocked()
+}
+
+func (c *Controller) stopLocked() {
 	c.saveCurrentPositionLocked()
 	c.killProcessLocked()
+	c.state = models.PlayerState{QueueLen: len(c.queue)}
+	c.finishPlaybackLocked()
+}
+
+func (c *Controller) finishPlaybackLocked() {
+	c.generation++
 	c.current = nil
 	c.segments = nil
 	c.loading = false
-	c.state = models.PlayerState{QueueLen: len(c.queue)}
+	c.pendingStartPos = 0
+	c.state.Active = false
 	c.notifyIdleLocked()
 }
 
@@ -348,7 +385,7 @@ func (c *Controller) startProcessLocked(audioOnly bool) error {
 		return fmt.Errorf("failed to start mpv: %w", err)
 	}
 	if stderrPipe != nil {
-		go c.drainStderr(stderrPipe)
+		c.workers.Go(func() { c.drainStderr(cmd, stderrPipe) })
 	}
 
 	c.cmd = cmd
@@ -376,7 +413,7 @@ func (c *Controller) connectSocketLocked(sockPath string) error {
 	}
 	c.conn = conn
 	c.state.Paused = false // The initial pause observation can arrive before loadfile replies.
-	go c.ipcReadLoop(conn)
+	c.workers.Go(func() { c.ipcReadLoop(conn) })
 
 	// Subscribe to properties so mpv pushes updates without polling.
 	observers := []struct {
@@ -405,50 +442,44 @@ func (c *Controller) ipcReadLoop(conn net.Conn) {
 			continue
 		}
 
-		// Synchronous command response matched by request_id.
-		if m.RequestID != 0 {
-			c.mu.Lock()
-			ch, ok := c.pendingReqs[m.RequestID]
-			if ok {
-				delete(c.pendingReqs, m.RequestID)
-			}
+		c.mu.Lock()
+		if c.conn != conn {
 			c.mu.Unlock()
-			if ok {
+			return
+		}
+		if m.RequestID != 0 {
+			if ch := c.pendingReqs[m.RequestID]; ch != nil {
+				delete(c.pendingReqs, m.RequestID)
 				var err error
 				if m.Error != "" && m.Error != "success" {
 					err = errors.New(m.Error)
 				}
 				ch <- ipcReply{data: m.Data, err: err}
 			}
-			continue
+		} else {
+			c.handleEventLocked(m)
 		}
-
-		c.handleEvent(m)
+		c.mu.Unlock()
 	}
 
-	// Socket closed (mpv exited or was closed by user).
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.conn == conn {
 		c.saveCurrentPositionLocked()
+		if err := scanner.Err(); err != nil {
+			c.state.LastError = "mpv IPC: " + err.Error()
+		}
 		_ = conn.Close()
 		c.conn = nil
-		c.cmd = nil
-		c.loading = false
-		c.state.Active = false
-		for id, ch := range c.pendingReqs {
-			delete(c.pendingReqs, id)
-			ch <- ipcReply{err: errors.New("mpv IPC disconnected")}
-		}
-		_ = os.Remove(c.sockPath)
-		c.notifyIdleLocked()
+		// EOF can precede process exit. Always reap our child.
+		c.killProcessLocked()
+		c.finishPlaybackLocked()
 	}
-	c.mu.Unlock()
 }
 
-func (c *Controller) handleEvent(m ipcMsg) {
+func (c *Controller) handleEventLocked(m ipcMsg) {
 	switch m.Event {
 	case "file-loaded":
-		c.mu.Lock()
 		c.loading = false
 		c.state.Active = true
 		if c.pendingStartPos > 0 {
@@ -456,13 +487,10 @@ func (c *Controller) handleEvent(m ipcMsg) {
 			c.pendingStartPos = 0
 			_ = c.writeAsyncLocked("seek", pos, "absolute+exact")
 		}
-		c.mu.Unlock()
 
 	case "end-file":
-		c.mu.Lock()
 		// During loadfile replace, mpv can report stop for the previous file.
 		if m.Reason == "replace" || m.Reason == "redirect" || (m.Reason == "stop" && c.loading) {
-			c.mu.Unlock()
 			return
 		}
 		c.saveCurrentPositionLocked()
@@ -478,21 +506,29 @@ func (c *Controller) handleEvent(m ipcMsg) {
 
 		// On natural end-of-file, auto-advance queue if any.
 		if m.Reason == "eof" && len(c.queue) > 0 {
-			next := c.queue[0]
-			c.queue = c.queue[1:]
-			c.state.QueueLen = len(c.queue)
-			audio := c.audioOnly
-			c.mu.Unlock()
-			go func() { _ = c.Play(next, audio, true) }()
+			c.loading = true
+			generation := c.generation
+			conn := c.conn
+			c.workers.Go(func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if c.conn != conn || generation != c.generation {
+					return
+				}
+				if len(c.queue) == 0 {
+					c.finishPlaybackLocked()
+					return
+				}
+				if err := c.nextLocked(); err != nil && !c.closed && !c.state.Active {
+					c.state.LastError = err.Error()
+				}
+			})
 			return
 		}
 
-		c.state.Active = false
-		c.notifyIdleLocked()
-		c.mu.Unlock()
+		c.finishPlaybackLocked()
 
 	case "property-change":
-		c.mu.Lock()
 		switch m.ID {
 		case obsTimePos:
 			if f, ok := m.Data.(float64); ok {
@@ -525,7 +561,6 @@ func (c *Controller) handleEvent(m ipcMsg) {
 				c.notifyIdleLocked()
 			}
 		}
-		c.mu.Unlock()
 	}
 }
 
@@ -568,15 +603,20 @@ func (c *Controller) sendCommandLocked(cmdArgs ...any) (any, error) {
 	}
 
 	// Release lock while waiting for ipcReadLoop to deliver the matching response.
+	conn := c.conn
 	c.mu.Unlock()
-	defer c.mu.Lock()
-
+	var reply ipcReply
 	select {
-	case reply := <-ch:
-		return reply.data, reply.err
+	case reply = <-ch:
 	case <-time.After(1500 * time.Millisecond):
-		return nil, errors.New("mpv IPC command timeout")
+		reply.err = errors.New("mpv IPC command timeout")
 	}
+	c.mu.Lock()
+	delete(c.pendingReqs, reqID)
+	if c.conn != conn {
+		return nil, errors.New("mpv IPC disconnected")
+	}
+	return reply.data, reply.err
 }
 
 func (c *Controller) killProcessLocked() {
@@ -607,8 +647,9 @@ func (c *Controller) killProcessLocked() {
 	_ = os.Remove(c.sockPath)
 }
 
-func (c *Controller) drainStderr(r interface{ Read([]byte) (int, error) }) {
+func (c *Controller) drainStderr(cmd *exec.Cmd, r io.Reader) {
 	sc := bufio.NewScanner(r)
+	defer io.Copy(io.Discard, r) // keep draining after an oversized line
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -617,7 +658,9 @@ func (c *Controller) drainStderr(r interface{ Read([]byte) (int, error) }) {
 		lower := strings.ToLower(line)
 		if strings.Contains(lower, "error") || strings.Contains(lower, "failed") {
 			c.mu.Lock()
-			c.state.LastError = line
+			if c.cmd == cmd {
+				c.state.LastError = line
+			}
 			c.mu.Unlock()
 		}
 	}

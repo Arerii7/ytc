@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"strings"
 
 	"github.com/Arerii7/ytc/internal/models"
@@ -43,7 +42,7 @@ func (p *Provider) metadata(ctx context.Context, raw string, out any, options ..
 	args := append(p.baseYtdlpArgs(), "--no-warnings", "--skip-download", "--dump-single-json")
 	args = append(args, options...)
 	args = append(args, "--", raw)
-	data, err := exec.CommandContext(ctx, "yt-dlp", args...).Output()
+	data, err := ytdlpCommand(ctx, args...).Output()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

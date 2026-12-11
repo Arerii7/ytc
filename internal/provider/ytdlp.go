@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/Arerii7/ytc/internal/config"
 	"github.com/Arerii7/ytc/internal/core"
@@ -129,8 +131,34 @@ func (p *Provider) ResolveURL(ctx context.Context, rawURL string) (models.VideoI
 	return items[0], nil
 }
 
-func (p *Provider) runFlatList(ctx context.Context, args []string, hideShorts bool) ([]models.VideoItem, error) {
+// yt-dlp may spawn ffmpeg with inherited pipes. Cancelling just the
+// parent leaves the scanner blocked until the last writer exits.
+func ytdlpCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
+}
+
+func waitYtdlp(cmd *exec.Cmd, scanner *bufio.Scanner) error {
+	if err := scanner.Err(); err != nil {
+		// A writer blocked on an unread oversized line cannot exit on its own.
+		_ = cmd.Cancel()
+		_ = cmd.Wait()
+		return err
+	}
+	return cmd.Wait()
+}
+
+func (p *Provider) runFlatList(ctx context.Context, args []string, hideShorts bool) ([]models.VideoItem, error) {
+	cmd := ytdlpCommand(ctx, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -139,6 +167,8 @@ func (p *Provider) runFlatList(ctx context.Context, args []string, hideShorts bo
 		return nil, err
 	}
 
+	stopClose := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopClose()
 	var items []models.VideoItem
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 256*1024), 4*1024*1024)
@@ -156,7 +186,7 @@ func (p *Provider) runFlatList(ctx context.Context, args []string, hideShorts bo
 		}
 		items = append(items, item)
 	}
-	if err := cmd.Wait(); err != nil && len(items) == 0 {
+	if err := waitYtdlp(cmd, scanner); err != nil && len(items) == 0 {
 		return nil, fmt.Errorf("yt-dlp failed: %w", err)
 	}
 	return items, nil
@@ -239,7 +269,7 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 	}
 	args = append(args, video.URL)
 
-	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
+	cmd := ytdlpCommand(ctx, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
@@ -249,6 +279,8 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 		return "", err
 	}
 
+	stopClose := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopClose()
 	var finalPath string
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
@@ -263,7 +295,7 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 			finalPath = line
 		}
 	}
-	if err := cmd.Wait(); err != nil {
+	if err := waitYtdlp(cmd, scanner); err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
 	if onProgress != nil {
