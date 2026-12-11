@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 char *ytcore_search(const char *query, const char *filter, int32_t limit, int32_t hide_shorts, const char *proxy);
+char *ytcore_search_page(const char *query, const char *filter, const char *continuation, int32_t hide_shorts, const char *proxy);
 char *ytcore_fetch_rss(const char *channel_ids_json, const char *proxy);
 char *ytcore_sponsorblock(const char *video_id, const char *categories_json, const char *proxy);
 char *ytcore_render_preview(

@@ -62,6 +62,25 @@ func Search(query, filter string, limit int, hideShorts bool, proxy string) ([]m
 	return decodeEnvelope[[]models.VideoItem](res)
 }
 
+func SearchPage(query, filter, continuation string, hideShorts bool, proxy string) (models.SearchPage, error) {
+	cq := C.CString(query)
+	defer C.free(unsafe.Pointer(cq))
+	cf := C.CString(filter)
+	defer C.free(unsafe.Pointer(cf))
+	ct := C.CString(continuation)
+	defer C.free(unsafe.Pointer(ct))
+	cp := C.CString(proxy)
+	defer C.free(unsafe.Pointer(cp))
+
+	var hs C.int32_t
+	if hideShorts {
+		hs = 1
+	}
+
+	res := C.ytcore_search_page(cq, cf, ct, hs, cp)
+	return decodeEnvelope[models.SearchPage](res)
+}
+
 func FetchRSS(channelIDs []string, proxy string) ([]models.VideoItem, error) {
 	payload, err := json.Marshal(channelIDs)
 	if err != nil {

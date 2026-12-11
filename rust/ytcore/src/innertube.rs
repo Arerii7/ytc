@@ -47,43 +47,56 @@ fn filter_to_params(filter: &str) -> Option<&'static str> {
     }
 }
 
-pub fn search_youtube(
-    query: &str,
-    filter: &str,
-    limit: usize,
-    hide_shorts: bool,
-    proxy: Option<&str>,
-) -> Result<Vec<VideoItem>, String> {
-    let q = query.trim();
-    if q.is_empty() {
-        return Ok(Vec::new());
-    }
+#[derive(Default, Serialize)]
+pub struct SearchPage {
+    pub items: Vec<VideoItem>,
+    pub continuation: Option<String>,
+}
 
-    let agent = build_agent(proxy, 15)?;
-    let client_version = "2.20261201.00.00";
+const CLIENT_VERSION: &str = "2.20261201.00.00";
+
+fn search_body(query: &str, filter: &str, continuation: &str) -> Value {
     let mut body = json!({
         "context": {
             "client": {
                 "clientName": "WEB",
-                "clientVersion": client_version,
+                "clientVersion": CLIENT_VERSION,
                 "hl": "en",
                 "gl": "US"
             }
-        },
-        "query": q
+        }
     });
+    if continuation.is_empty() {
+        body["query"] = json!(query.trim());
+        if let Some(params) = filter_to_params(filter) {
+            body["params"] = json!(params);
+        }
+    } else {
+        body["continuation"] = json!(continuation);
+    }
+    body
+}
 
-    if let Some(params) = filter_to_params(filter) {
-        body["params"] = Value::String(params.to_string());
+pub fn search_page(
+    query: &str,
+    filter: &str,
+    continuation: &str,
+    hide_shorts: bool,
+    proxy: Option<&str>,
+) -> Result<SearchPage, String> {
+    if query.trim().is_empty() && continuation.is_empty() {
+        return Ok(SearchPage::default());
     }
 
+    let agent = build_agent(proxy, 15)?;
+    let body = search_body(query, filter, continuation);
     let resp = agent
         .post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
         .set("Content-Type", "application/json")
         .set("Origin", "https://www.youtube.com")
         .set("Accept-Language", "en-US,en;q=0.9")
         .set("X-YouTube-Client-Name", "1")
-        .set("X-YouTube-Client-Version", client_version)
+        .set("X-YouTube-Client-Version", CLIENT_VERSION)
         .send_json(body)
         .map_err(|e| format!("innertube search request failed: {e}"))?;
 
@@ -91,7 +104,34 @@ pub fn search_youtube(
         .into_json()
         .map_err(|e| format!("innertube search json parse failed: {e}"))?;
 
-    Ok(parse_search_response(&root, limit, hide_shorts))
+    Ok(SearchPage {
+        items: parse_search_response(&root, 0, hide_shorts),
+        continuation: search_continuation(&root).map(str::to_owned),
+    })
+}
+
+// Only follow the main result list, never a nested shelf or sidebar.
+fn search_continuation(root: &Value) -> Option<&str> {
+    fn token(list: &Value) -> Option<&str> {
+        list.as_array()?.iter().rev().find_map(|item| {
+            item.pointer("/continuationItemRenderer/continuationEndpoint/continuationCommand/token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+    }
+
+    let initial = root
+        .pointer(
+            "/contents/twoColumnSearchResultsRenderer/primaryContents/sectionListRenderer/contents",
+        )
+        .or_else(|| root.pointer("/contents/sectionListRenderer/contents"));
+    initial.and_then(token).or_else(|| {
+        ["onResponseReceivedCommands", "onResponseReceivedActions"]
+            .iter()
+            .filter_map(|key| root[*key].as_array())
+            .flatten()
+            .find_map(|cmd| token(&cmd["appendContinuationItemsAction"]["continuationItems"]))
+    })
 }
 
 pub fn parse_search_response(root: &Value, limit: usize, hide_shorts: bool) -> Vec<VideoItem> {
@@ -232,7 +272,10 @@ fn parse_video_renderer(vr: &Value) -> Option<VideoItem> {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let is_short = nav_url.starts_with("/shorts/")
-        || (!is_live && duration_sec > 0 && duration_sec <= 60 && title.to_lowercase().contains("#short"));
+        || (!is_live
+            && duration_sec > 0
+            && duration_sec <= 60
+            && title.to_lowercase().contains("#short"));
 
     let views = {
         let short_v = extract_text(vr.get("shortViewCountText"));
@@ -273,6 +316,47 @@ fn parse_video_renderer(vr: &Value) -> Option<VideoItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_pagination() {
+        let first = search_body(" cats ", "date", "");
+        assert_eq!(first["query"], "cats");
+        assert!(first.get("params").is_some());
+        assert!(first.get("continuation").is_none());
+
+        let next = search_body("cats", "date", "next+/=");
+        assert_eq!(next["context"], first["context"]);
+        assert_eq!(next["continuation"], "next+/=");
+        assert!(next.get("query").is_none() && next.get("params").is_none());
+
+        let marker = |token: &str| {
+            json!({"continuationItemRenderer": {
+                "continuationEndpoint": {"continuationCommand": {"token": token}}
+            }})
+        };
+        let initial = json!({"contents": {"twoColumnSearchResultsRenderer": {
+            "primaryContents": {"sectionListRenderer": {"contents": [
+                {"itemSectionRenderer": {"contents": [marker("nested")]}},
+                marker("next+/=")
+            ]}}
+        }}});
+        assert_eq!(search_continuation(&initial), Some("next+/="));
+        let mut response = json!({"onResponseReceivedCommands": [
+            {"appendContinuationItemsAction": {"continuationItems": [
+                {"itemSectionRenderer": {"contents": [
+                    {"videoRenderer": {"videoId": "abc", "title": {"simpleText": "Cat"}}}
+                ]}}, marker("last")
+            ]}}
+        ]});
+        assert_eq!(search_continuation(&response), Some("last"));
+        assert_eq!(parse_search_response(&response, 0, true)[0].id, "abc");
+        response["onResponseReceivedCommands"][0]["appendContinuationItemsAction"]
+            ["continuationItems"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert_eq!(search_continuation(&response), None);
+    }
 
     #[test]
     fn test_parse_duration_seconds() {

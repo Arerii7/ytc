@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -120,5 +121,65 @@ func TestPreviewDebounceAndCatchUp(t *testing.T) {
 	_, catchUpCmd := m.Update(previewDoneMsg{videoID: "v1", art: "art1"})
 	if catchUpCmd == nil || m.previewPending != "v3" {
 		t.Fatalf("expected catch-up render for v3, pending=%q cmd=%v", m.previewPending, catchUpCmd != nil)
+	}
+}
+
+func TestSearchPagination(t *testing.T) {
+	cfg := config.Default()
+	cfg.PreviewProtocol = "none"
+	cfg.SearchLimit = 2
+	m := NewModel(cfg, nil, provider.New(cfg), nil, Options{})
+	m.height = 30
+	key := func(r rune) tea.Cmd {
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		return cmd
+	}
+	m.Update(searchDoneMsg{page: models.SearchPage{
+		Items:        []models.VideoItem{{ID: "a"}, {ID: "b"}, {ID: "c"}},
+		Continuation: "next",
+	}})
+	if len(m.searchItems) != 2 || key('j') != nil || len(m.searchItems) != 3 || m.searchItems[2].ID != "c" {
+		t.Fatal("expected buffered results at the end of the first batch")
+	}
+	if key('G') == nil || !m.loadingMore || key('L') != nil {
+		t.Fatal("expected exactly one request at the end")
+	}
+	m.Update(searchDoneMsg{more: true, err: context.DeadlineExceeded})
+	if m.loadingMore || key('L') == nil {
+		t.Fatal("L should retry after failure")
+	}
+	m.offsets[TabSearch] = 1
+	m.tab = TabBookmarks
+	m.Update(searchDoneMsg{more: true, page: models.SearchPage{
+		Items: []models.VideoItem{{ID: "c"}, {ID: "d"}}, Continuation: "last",
+	}})
+	if m.tab != TabBookmarks || m.cursors[TabSearch] != 2 || m.offsets[TabSearch] != 1 || key('L') != nil {
+		t.Fatal("pagination should preserve navigation and only work in search")
+	}
+	if len(m.searchItems) != 4 || m.searchItems[3].ID != "d" {
+		t.Fatalf("unexpected merged results %v", m.searchItems)
+	}
+	m.tab = TabSearch
+	key('g')
+	if key('L') == nil {
+		t.Fatal("expected manual loading away from end")
+	}
+	m.Update(searchDoneMsg{more: true, page: models.SearchPage{Items: []models.VideoItem{{ID: "e"}}}})
+	if key('L') != nil || m.loadingMore || len(m.searchItems) != 5 {
+		t.Fatal("missing continuation should stop pagination")
+	}
+}
+
+func TestIgnoreStaleSearchPage(t *testing.T) {
+	m := NewModel(config.Default(), nil, nil, nil, Options{})
+	m.remaining.Continuation = "old"
+	m.loadMoreCmd()
+	stale := searchDoneMsg{seq: m.searchSeq, more: true, page: models.SearchPage{
+		Items: []models.VideoItem{{ID: "stale"}}, Continuation: "wrong",
+	}}
+	m.doSearchCmd("new")
+	m.Update(stale)
+	if m.loadingMore || m.remaining.Continuation != "" || len(m.searchItems) != 0 {
+		t.Fatal("previous page leaked into new search")
 	}
 }

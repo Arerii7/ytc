@@ -8,6 +8,7 @@ type uiStrings struct {
 	searching        string
 	loadingRSS       string
 	searchErr        string
+	loadingMore      string
 	foundFmt         string
 	rssErr           string
 	noSubs           string
@@ -69,6 +70,7 @@ func getStrings(lang string) uiStrings {
 			searching:        "Поиск: ",
 			loadingRSS:       "Загрузка RSS-ленты подписок...",
 			searchErr:        "Ошибка поиска: ",
+			loadingMore:      "Загрузка следующих результатов…",
 			foundFmt:         "Найдено %d (%s | фильтр: %s)",
 			rssErr:           "Ошибка RSS: ",
 			noSubs:           "Подписок нет — нажми S на любом видео, чтобы подписаться на канал",
@@ -134,6 +136,7 @@ func getStrings(lang string) uiStrings {
     S                 Подписаться / отписаться на канал (RSS-лента)
     c                 Открыть видео канала выбранного ролика
     d                 Скачать видео/аудио в папку загрузок
+    L                 Загрузить ещё результаты InnerTube (автоматически в конце списка)
     f                 Сменить фильтр поиска (relevance / date / views / long / medium / short)
     H                 Показать / скрыть Shorts
     r                 Обновить текущую вкладку (RSS-ленту)
@@ -160,6 +163,7 @@ func getStrings(lang string) uiStrings {
 		searching:        "Searching: ",
 		loadingRSS:       "Loading RSS subscription feed...",
 		searchErr:        "Search error: ",
+		loadingMore:      "Loading more results…",
 		foundFmt:         "Found %d (%s | filter: %s)",
 		rssErr:           "RSS error: ",
 		noSubs:           "No subscriptions yet — press S on any video to subscribe",
@@ -225,6 +229,7 @@ func getStrings(lang string) uiStrings {
     S                 Subscribe / unsubscribe to channel (RSS feed)
     c                 Open selected video's channel
     d                 Download video/audio to download folder
+    L                 Load more InnerTube results (automatic at the end of the list)
     f                 Cycle search filter (relevance / date / views / long / medium / short)
     H                 Toggle Shorts visibility
     r                 Refresh current tab (re-fetch RSS feed)

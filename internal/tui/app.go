@@ -40,7 +40,9 @@ type Options struct {
 }
 
 type searchDoneMsg struct {
-	items   []models.VideoItem
+	seq     int
+	more    bool
+	page    models.SearchPage
 	backend string
 	err     error
 }
@@ -51,6 +53,7 @@ type feedDoneMsg struct {
 }
 
 type channelDoneMsg struct {
+	seq     int
 	channel string
 	items   []models.VideoItem
 	err     error
@@ -101,6 +104,9 @@ type Model struct {
 
 	// Tab data + cursors
 	searchItems []models.VideoItem
+	searchSeq   int
+	remaining   models.SearchPage
+	loadingMore bool
 	feedItems   []models.VideoItem
 	histEntries []models.HistoryEntry
 	bookmarks   []models.VideoItem
@@ -193,17 +199,64 @@ func waitDownloadCmd(ch <-chan downloadUpdateMsg) tea.Cmd {
 	}
 }
 
+// Searches and channel lists share the same results pane.
+func (m *Model) resetPagination() {
+	m.searchSeq++
+	m.remaining = models.SearchPage{}
+	m.loadingMore = false
+}
+
 func (m *Model) doSearchCmd(query string) tea.Cmd {
+	m.resetPagination()
+	return m.searchPageCmd(query, "")
+}
+
+func (m *Model) searchPageCmd(query, token string) tea.Cmd {
+	seq := m.searchSeq
 	filter := searchFilters[m.filterIdx]
-	limit := m.cfg.SearchLimit
 	hideShorts := m.hideShorts
 	prov := m.prov
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		items, backend, err := prov.Search(ctx, query, filter, limit, hideShorts)
-		return searchDoneMsg{items: items, backend: backend, err: err}
+		page, backend, err := prov.SearchPage(ctx, query, filter, token, hideShorts)
+		return searchDoneMsg{seq: seq, more: token != "", page: page, backend: backend, err: err}
 	}
+}
+
+// A continuation starts after the entire InnerTube response, even when
+// search_limit only lets us display part of it at a time.
+func (m *Model) appendResults(backend string) {
+	n := len(m.remaining.Items)
+	if limit := m.cfg.SearchLimit; limit > 0 && n > limit {
+		n = limit
+	}
+	m.searchItems = append(m.searchItems, m.remaining.Items[:n]...)
+	m.remaining.Items = m.remaining.Items[n:]
+	m.status = fmt.Sprintf(m.str.foundFmt, len(m.searchItems), backend, searchFilters[m.filterIdx])
+}
+
+func (m *Model) loadMoreCmd() tea.Cmd {
+	if m.tab != TabSearch || m.loadingMore {
+		return nil
+	}
+	if len(m.remaining.Items) > 0 {
+		m.appendResults("rust-innertube")
+		return nil
+	}
+	if m.remaining.Continuation == "" {
+		return nil
+	}
+	m.loadingMore = true
+	m.status = m.str.loadingMore
+	return m.searchPageCmd("", m.remaining.Continuation)
+}
+
+func (m *Model) atListEndCmd() tea.Cmd {
+	if m.cursors[m.tab] == m.currentLen()-1 {
+		return m.loadMoreCmd()
+	}
+	return nil
 }
 
 func (m *Model) doFetchFeedCmd() tea.Cmd {
@@ -227,12 +280,14 @@ func (m *Model) doFetchFeedCmd() tea.Cmd {
 }
 
 func (m *Model) doFetchChannelCmd(channelID, channelName string) tea.Cmd {
+	m.resetPagination()
+	seq := m.searchSeq
 	prov := m.prov
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		items, err := prov.FetchChannelVideos(ctx, channelID, 25)
-		return channelDoneMsg{channel: channelName, items: items, err: err}
+		return channelDoneMsg{seq: seq, channel: channelName, items: items, err: err}
 	}
 }
 
@@ -485,16 +540,42 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickPlayerCmd()
 
 	case searchDoneMsg:
-		m.loading = false
+		if msg.seq != m.searchSeq {
+			return m, nil
+		}
+		if msg.more {
+			m.loadingMore = false
+		} else {
+			m.loading = false
+		}
 		if msg.err != nil {
 			m.status = m.str.searchErr + msg.err.Error()
 			return m, nil
 		}
-		m.searchItems = msg.items
-		m.cursors[TabSearch] = 0
-		m.offsets[TabSearch] = 0
-		m.tab = TabSearch
-		m.status = fmt.Sprintf(m.str.foundFmt, len(msg.items), msg.backend, searchFilters[m.filterIdx])
+		if msg.more {
+			if msg.page.Continuation == m.remaining.Continuation {
+				msg.page.Continuation = ""
+			}
+			seen := make(map[string]bool, len(m.searchItems))
+			for _, item := range m.searchItems {
+				seen[item.ID] = true
+			}
+			unique := msg.page.Items[:0]
+			for _, item := range msg.page.Items {
+				if !seen[item.ID] {
+					unique = append(unique, item)
+					seen[item.ID] = true
+				}
+			}
+			msg.page.Items = unique
+		} else {
+			m.searchItems = nil
+			m.cursors[TabSearch] = 0
+			m.offsets[TabSearch] = 0
+			m.tab = TabSearch
+		}
+		m.remaining = msg.page
+		m.appendResults(msg.backend)
 		return m, m.maybeRenderPreviewCmd()
 
 	case feedDoneMsg:
@@ -514,6 +595,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.maybeRenderPreviewCmd()
 
 	case channelDoneMsg:
+		if msg.seq != m.searchSeq {
+			return m, nil
+		}
 		m.loading = false
 		if msg.err != nil {
 			m.status = m.str.chanErr + msg.err.Error()
@@ -641,12 +725,15 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.switchTab(TabDownloads)
 
 	// List movement
+	case "L":
+		return m, m.loadMoreCmd()
 	case "j", "down":
 		if m.cursors[m.tab] < m.currentLen()-1 {
 			m.cursors[m.tab]++
 			m.clampCursor()
-			return m, m.schedulePreviewCmd()
+			return m, tea.Batch(m.schedulePreviewCmd(), m.atListEndCmd())
 		}
+		return m, m.atListEndCmd()
 	case "k", "up":
 		if m.cursors[m.tab] > 0 {
 			m.cursors[m.tab]--
@@ -661,7 +748,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if n := m.currentLen(); n > 0 {
 			m.cursors[m.tab] = n - 1
 			m.clampCursor()
-			return m, m.schedulePreviewCmd()
+			return m, tea.Batch(m.schedulePreviewCmd(), m.atListEndCmd())
 		}
 
 	// Actions on selected video

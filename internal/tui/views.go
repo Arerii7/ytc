@@ -61,7 +61,7 @@ func (m *Model) renderHeader() string {
 		searchLabel = styleAccent.Render(" / ")
 	}
 	loadingPart := ""
-	if m.loading {
+	if m.loading || m.loadingMore {
 		loadingPart = " " + m.spinner.View()
 	}
 	searchRow := searchLabel + m.input.View() + loadingPart

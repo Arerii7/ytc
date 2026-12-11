@@ -108,6 +108,7 @@ ytc --doctor                 # verify dependencies and terminal preview support
 | :--- | :--- |
 | `/` | Focus search bar (`Enter` to search, `Esc` to cancel) |
 | `j` / `k` (`↑` / `↓`), `g` / `G` | Move cursor / jump to top or bottom |
+| `L` | Load more InnerTube results (automatic at the end of the list) |
 | `Tab` / `Shift+Tab` / `1`–`6` | Switch tabs (`Search`, `Feed`, `History`, `Bookmarks`, `Queue`, `Downloads`) |
 | `Enter` | Play selected video (auto-resumes saved position) |
 | `a` | Add selected video to playback queue |

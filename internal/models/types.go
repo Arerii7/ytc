@@ -2,6 +2,11 @@ package models
 
 import "time"
 
+type SearchPage struct {
+	Items        []VideoItem `json:"items"`
+	Continuation string      `json:"continuation"`
+}
+
 type VideoItem struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`

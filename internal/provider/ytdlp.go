@@ -67,24 +67,18 @@ func (p *Provider) baseYtdlpArgs() []string {
 	return args
 }
 
-func (p *Provider) Search(ctx context.Context, query, filter string, limit int, hideShorts bool) ([]models.VideoItem, string, error) {
-	if limit <= 0 {
-		limit = p.cfg.SearchLimit
-	}
+func (p *Provider) SearchPage(ctx context.Context, query, filter, continuation string, hideShorts bool) (models.SearchPage, string, error) {
 	backend := strings.ToLower(strings.TrimSpace(p.cfg.SearchBackend))
-
-	if backend != "yt-dlp" {
-		items, err := core.Search(query, filter, limit, hideShorts, p.cfg.Proxy)
-		if err == nil && len(items) > 0 {
-			return items, "rust-innertube", nil
-		}
-		if backend == "rust" {
-			return items, "rust-innertube", err
+	if continuation != "" || backend != "yt-dlp" {
+		page, err := core.SearchPage(query, filter, continuation, hideShorts, p.cfg.Proxy)
+		// Falling back on a continuation would fetch the first page again.
+		if continuation != "" || backend == "rust" || (err == nil && (len(page.Items) > 0 || page.Continuation != "")) {
+			return page, "rust-innertube", err
 		}
 	}
 
-	items, err := p.searchYtdlp(ctx, query, limit, hideShorts)
-	return items, "yt-dlp", err
+	items, err := p.searchYtdlp(ctx, query, p.cfg.SearchLimit, hideShorts)
+	return models.SearchPage{Items: items}, "yt-dlp", err
 }
 
 type ytdlpFlatEntry struct {

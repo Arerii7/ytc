@@ -64,7 +64,28 @@ pub unsafe extern "C" fn ytcore_search(
         let f = cstr_to_string(filter);
         let p = cstr_to_string(proxy);
         let lim = if limit <= 0 { 25 } else { limit as usize };
-        innertube::search_youtube(&q, &f, lim, hide_shorts != 0, Some(p.as_str()))
+        let mut page = innertube::search_page(&q, &f, "", hide_shorts != 0, Some(&p))?;
+        page.items.truncate(lim);
+        Ok(page.items)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ytcore_search_page(
+    query: *const c_char,
+    filter: *const c_char,
+    continuation: *const c_char,
+    hide_shorts: i32,
+    proxy: *const c_char,
+) -> *mut c_char {
+    guard_ffi(|| {
+        innertube::search_page(
+            &cstr_to_string(query),
+            &cstr_to_string(filter),
+            &cstr_to_string(continuation),
+            hide_shorts != 0,
+            Some(&cstr_to_string(proxy)),
+        )
     })
 }
 

@@ -35,3 +35,10 @@ func TestFFIRoundtripEmptyInputs(t *testing.T) {
 		t.Fatalf("expected empty preview, got %+v", art)
 	}
 }
+
+func TestEmptySearchPage(t *testing.T) {
+	page, err := SearchPage("", "", "", true, "")
+	if err != nil || len(page.Items) != 0 || page.Continuation != "" {
+		t.Fatalf("unexpected empty search page %+v, error %v", page, err)
+	}
+}
