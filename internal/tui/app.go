@@ -93,6 +93,7 @@ type Model struct {
 	tab        Tab
 	searchMode bool
 	showHelp   bool
+	tracks     *trackMenu
 	audioOnly  bool
 	hideShorts bool
 	filterIdx  int
@@ -652,6 +653,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, waitDownloadCmd(m.dlUpdates)
 
 	case tea.KeyMsg:
+		if m.tracks != nil {
+			return m.handleTrackKey(msg)
+		}
 		if m.searchMode {
 			return m.handleSearchKey(msg)
 		}
@@ -760,7 +764,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if err := m.ctrl.Play(v, m.audioOnly, true); err != nil {
 			m.status = m.str.mpvErr + err.Error()
 		} else {
-			mode := m.cfg.Quality + "p"
+			mode := qualityLabel(m.cfg.Quality)
 			if m.audioOnly {
 				mode = "AUDIO"
 			}
@@ -836,7 +840,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.audioOnly {
 			m.status = m.str.modeAudio
 		} else {
-			m.status = fmt.Sprintf(m.str.modeVideoFmt, m.cfg.Quality)
+			m.status = fmt.Sprintf(m.str.modeVideoFmt, qualityLabel(m.cfg.Quality))
 		}
 	case "f":
 		m.filterIdx = (m.filterIdx + 1) % len(searchFilters)
@@ -861,7 +865,22 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.reloadLocalTabs()
 		m.status = m.str.refreshed
 
-	// Player controls
+		// Player controls
+	case "Q":
+		quality := nextQuality(m.cfg.Quality)
+		if err := m.ctrl.SetQuality(quality); err != nil {
+			m.status = m.playerError(err)
+		} else {
+			m.cfg.Quality = quality
+			m.status = m.str.quality + " " + qualityLabel(quality)
+		}
+	case "T":
+		list, err := m.ctrl.Tracks()
+		if err != nil {
+			m.status = m.playerError(err)
+		} else {
+			m.tracks = newTrackMenu(list)
+		}
 	case " ":
 		_ = m.ctrl.TogglePause()
 		m.playerState = m.ctrl.State()

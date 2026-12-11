@@ -30,6 +30,13 @@ type uiStrings struct {
 	subAdded         string
 	subRemoved       string
 	loadingChan      string
+	quality          string
+	trackTabs        [2]string
+	subOff           string
+	trackHint        string
+	noTracks         string
+	noPlayback       string
+	waitPlayback     string
 	modeAudio        string
 	modeVideoFmt     string
 	filterSet        string
@@ -92,8 +99,15 @@ func getStrings(lang string) uiStrings {
 			subAdded:         "Подписка оформлена: ",
 			subRemoved:       "Отписка от канала: ",
 			loadingChan:      "Загрузка канала: ",
+			quality:          "Качество",
+			trackTabs:        [2]string{"Аудио", "Субтитры"},
+			subOff:           "Выключить субтитры",
+			trackHint:        "Tab вкладка · ↑↓ выбор · Enter применить · Esc закрыть",
+			noTracks:         "Нет дорожек",
+			noPlayback:       "Нет активного видео",
+			waitPlayback:     "Дождитесь загрузки видео",
 			modeAudio:        "Режим: только аудио (AUDIO)",
-			modeVideoFmt:     "Режим: видео (%sp)",
+			modeVideoFmt:     "Режим: видео (%s)",
 			filterSet:        "Фильтр поиска: ",
 			shortsHidden:     "Shorts скрыты",
 			shortsShown:      "Shorts показаны",
@@ -142,6 +156,8 @@ func getStrings(lang string) uiStrings {
     r                 Обновить текущую вкладку (RSS-ленту)
 
   Управление плеером (mpv IPC):
+    Q                 Сменить качество (360p / 480p / 720p / 1080p / best)
+    T                 Выбрать аудиодорожку или субтитры
     Space             Пауза / продолжить
     [ / ]             Перемотка -10с / +10с
     - / +             Громкость -5 / +5
@@ -185,8 +201,15 @@ func getStrings(lang string) uiStrings {
 		subAdded:         "Subscribed: ",
 		subRemoved:       "Unsubscribed: ",
 		loadingChan:      "Loading channel: ",
+		quality:          "Quality",
+		trackTabs:        [2]string{"Audio", "Subtitles"},
+		subOff:           "Subtitles off",
+		trackHint:        "Tab switch · ↑↓ move · Enter select · Esc close",
+		noTracks:         "No tracks",
+		noPlayback:       "No active playback",
+		waitPlayback:     "Wait for the video to load",
 		modeAudio:        "Mode: audio only (AUDIO)",
-		modeVideoFmt:     "Mode: video (%sp)",
+		modeVideoFmt:     "Mode: video (%s)",
 		filterSet:        "Search filter: ",
 		shortsHidden:     "Shorts hidden",
 		shortsShown:      "Shorts shown",
@@ -235,6 +258,8 @@ func getStrings(lang string) uiStrings {
     r                 Refresh current tab (re-fetch RSS feed)
 
   Player controls (mpv IPC):
+    Q                 Cycle quality (360p / 480p / 720p / 1080p / best)
+    T                 Select audio or subtitles
     Space             Pause / resume
     [ / ]             Seek -10s / +10s
     - / +             Volume -5 / +5

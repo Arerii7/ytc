@@ -139,7 +139,7 @@ func TestPersistentIPCLifecycle(t *testing.T) {
 	mu.Lock()
 	var sawResume, sawSponsor bool
 	for _, cmd := range commands {
-		if len(cmd) >= 3 && cmd[0] == "seek" && cmd[2] == "absolute" {
+		if len(cmd) >= 3 && cmd[0] == "seek" && (cmd[2] == "absolute" || cmd[2] == "absolute+exact") {
 			if pos, ok := cmd[1].(float64); ok {
 				if pos == 42.5 {
 					sawResume = true

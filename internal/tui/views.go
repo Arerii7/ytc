@@ -28,6 +28,9 @@ func (m *Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return m.str.initMsg
 	}
+	if m.tracks != nil {
+		return m.renderTrackMenu()
+	}
 	if m.showHelp {
 		return m.renderHelp()
 	}
@@ -49,7 +52,7 @@ func (m *Model) renderHeader() string {
 		}
 	}
 
-	modeBadge := styleBadgeVideo.Render(m.cfg.Quality + "p")
+	modeBadge := styleBadgeVideo.Render(qualityLabel(m.cfg.Quality))
 	if m.audioOnly {
 		modeBadge = styleBadgeAudio.Render("AUDIO")
 	}
@@ -250,7 +253,7 @@ func (m *Model) renderFooter() string {
 		if st.Paused {
 			icon = "⏸"
 		}
-		mode := m.cfg.Quality + "p"
+		mode := qualityLabel(m.cfg.Quality)
 		if st.AudioOnly {
 			mode = "AUDIO"
 		}

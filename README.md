@@ -120,6 +120,8 @@ ytc --doctor                 # verify dependencies and terminal preview support
 | `f` | Cycle search filter (`relevance`, `date`, `views`, `long`, `medium`, `short`) |
 | `H` | Toggle Shorts visibility |
 | `r` | Refresh current tab (re-fetches RSS feed) |
+| `Q` | Cycle quality (360p / 480p / 720p / 1080p / best) |
+| `T` | Select audio or subtitles (Tab switch · ↑↓ move · Enter select · Esc close) |
 | `Space` | Pause / resume playback |
 | `[` / `]` | Seek -10s / +10s |
 | `-` / `+` | Volume -5 / +5 |

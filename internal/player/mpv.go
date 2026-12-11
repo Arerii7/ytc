@@ -138,7 +138,6 @@ func (c *Controller) Play(video models.VideoItem, audioOnly bool, resume bool) e
 	c.segments = nil
 	c.lastSkipEnd = 0
 	c.state.Active = true
-	c.state.Paused = false
 	c.state.Title = video.Title
 	c.state.VideoID = video.ID
 	c.state.AudioOnly = audioOnly
@@ -350,6 +349,7 @@ func (c *Controller) connectSocketLocked(sockPath string) error {
 		return err
 	}
 	c.conn = conn
+	c.state.Paused = false // The initial pause observation can arrive before loadfile replies.
 	go c.ipcReadLoop(conn)
 
 	// Subscribe to properties so mpv pushes updates without polling.
@@ -428,14 +428,14 @@ func (c *Controller) handleEvent(m ipcMsg) {
 		if c.pendingStartPos > 0 {
 			pos := c.pendingStartPos
 			c.pendingStartPos = 0
-			_ = c.writeAsyncLocked("seek", pos, "absolute")
+			_ = c.writeAsyncLocked("seek", pos, "absolute+exact")
 		}
 		c.mu.Unlock()
 
 	case "end-file":
 		c.mu.Lock()
-		// Ignore "replace" (switching tracks) and "redirect".
-		if m.Reason == "replace" || m.Reason == "redirect" {
+		// During loadfile replace, mpv can report stop for the previous file.
+		if m.Reason == "replace" || m.Reason == "redirect" || (m.Reason == "stop" && c.loading) {
 			c.mu.Unlock()
 			return
 		}
