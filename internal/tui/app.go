@@ -279,6 +279,10 @@ func (m *Model) appendResults(backend string) {
 }
 
 func (m *Model) loadMoreCmd() tea.Cmd {
+	return m.loadMore(false)
+}
+
+func (m *Model) loadMore(manual bool) tea.Cmd {
 	if m.tab != TabSearch || m.loadingMore {
 		return nil
 	}
@@ -287,6 +291,9 @@ func (m *Model) loadMoreCmd() tea.Cmd {
 		return nil
 	}
 	if m.remaining.Continuation == "" {
+		if manual && len(m.searchItems) > 0 {
+			m.status = m.str.noMoreResults
+		}
 		return nil
 	}
 	m.loadingMore = true
@@ -869,7 +876,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// List movement
 	case "L":
-		return m, m.loadMoreCmd()
+		return m, m.loadMore(true)
 	case "j", "down":
 		if m.cursors[m.tab] < m.currentLen()-1 {
 			m.cursors[m.tab]++
@@ -1059,6 +1066,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.status = m.playerError(err)
 		} else {
 			m.cfg.Quality = quality
+			if m.prov != nil {
+				m.prov.SetQuality(quality)
+			}
 			m.status = m.str.quality + " " + qualityLabel(quality)
 		}
 	case "T":

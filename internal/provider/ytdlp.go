@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,11 +24,24 @@ import (
 var progressRegex = regexp.MustCompile(`\[download\]\s+(\d+(?:\.\d+)?)%`)
 
 type Provider struct {
+	mu  sync.RWMutex
 	cfg config.Config
 }
 
 func New(cfg config.Config) *Provider {
 	return &Provider{cfg: cfg}
+}
+
+func (p *Provider) SetQuality(q string) {
+	p.mu.Lock()
+	p.cfg.Quality = q
+	p.mu.Unlock()
+}
+
+func (p *Provider) quality() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.cfg.Quality
 }
 
 func CheckDependencies() error {
@@ -255,7 +269,7 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 	args := append(p.baseYtdlpArgs(),
 		"--newline",
 		"--no-warnings",
-		"-f", FormatSelector(p.cfg.Quality, audioOnly),
+		"-f", FormatSelector(p.quality(), audioOnly),
 		"-o", outTpl,
 		"--print", "after_move:filepath",
 	)

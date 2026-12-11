@@ -20,7 +20,7 @@ import (
 	"github.com/Arerii7/ytc/internal/tui"
 )
 
-const version = "0.1.1"
+const version = "0.2.0"
 
 func main() { os.Exit(run()) }
 

@@ -9,6 +9,7 @@ type uiStrings struct {
 	loadingRSS       string
 	searchErr        string
 	loadingMore      string
+	noMoreResults    string
 	foundFmt         string
 	rssErr           string
 	noSubs           string
@@ -92,6 +93,7 @@ func getStrings(lang string) uiStrings {
 			loadingRSS:       "Загрузка RSS-ленты подписок...",
 			searchErr:        "Ошибка поиска: ",
 			loadingMore:      "Загрузка следующих результатов…",
+			noMoreResults:    "Больше результатов нет",
 			foundFmt:         "Найдено %d (%s | фильтр: %s)",
 			rssErr:           "Ошибка RSS: ",
 			noSubs:           "Подписок нет — нажми S на любом видео, чтобы подписаться на канал",
@@ -209,6 +211,7 @@ func getStrings(lang string) uiStrings {
 		loadingRSS:       "Loading RSS subscription feed...",
 		searchErr:        "Search error: ",
 		loadingMore:      "Loading more results…",
+		noMoreResults:    "No more results",
 		foundFmt:         "Found %d (%s | filter: %s)",
 		rssErr:           "RSS error: ",
 		noSubs:           "No subscriptions yet — press S on any video to subscribe",
