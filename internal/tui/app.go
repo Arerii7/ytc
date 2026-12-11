@@ -31,10 +31,11 @@ const (
 	TabQueue
 	TabDownloads
 	TabSubscriptions
+	TabPlaylist
 	tabCount
 )
 
-var searchFilters = []string{"relevance", "date", "views", "long", "medium", "short"}
+var searchFilters = []string{"relevance", "date", "views", "long", "medium", "short", "playlists"}
 
 type Options struct {
 	InitialQuery string
@@ -93,13 +94,18 @@ type Model struct {
 	width  int
 	height int
 
-	tab        Tab
-	searchMode bool
-	showHelp   bool
-	tracks     *trackMenu
-	audioOnly  bool
-	hideShorts bool
-	filterIdx  int
+	tab             Tab
+	searchMode      bool
+	showHelp        bool
+	tracks          *trackMenu
+	details         *detailPanel
+	cachedVideo     string
+	cachedDetails   models.VideoDetails
+	playlist        models.Playlist
+	pendingPlaylist *playlistRequest
+	audioOnly       bool
+	hideShorts      bool
+	filterIdx       int
 
 	input   textinput.Model
 	spinner spinner.Model
@@ -141,7 +147,7 @@ func NewModel(cfg config.Config, store *storage.Store, prov *provider.Provider, 
 
 	ti := textinput.New()
 	ti.Placeholder = str.searchHint
-	ti.CharLimit = 200
+	ti.CharLimit = 2048
 	ti.Width = 50
 	if opts.InitialQuery != "" {
 		ti.SetValue(opts.InitialQuery)
@@ -214,6 +220,10 @@ func (m *Model) resetPagination() {
 }
 
 func (m *Model) doSearchCmd(query string) tea.Cmd {
+	if url := provider.PlaylistURL(query); url != "" {
+		m.loading = false
+		return m.openPlaylist(url, false)
+	}
 	m.resetPagination()
 	return m.searchPageCmd(query, "")
 }
@@ -434,6 +444,8 @@ func (m *Model) reloadLocalTabs() {
 
 func (m *Model) currentLen() int {
 	switch m.tab {
+	case TabPlaylist:
+		return len(m.playlist.Items)
 	case TabSearch:
 		return len(m.searchItems)
 	case TabFeed:
@@ -459,6 +471,8 @@ func (m *Model) selectedVideo() (models.VideoItem, bool) {
 		return models.VideoItem{}, false
 	}
 	switch m.tab {
+	case TabPlaylist:
+		return m.playlist.Items[idx], true
 	case TabSearch:
 		return m.searchItems[idx], true
 	case TabFeed:
@@ -569,6 +583,38 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = m.str.playerErr + m.playerState.LastError
 		}
 		return m, tickPlayerCmd()
+
+	case detailsMsg:
+		if m.details == msg.panel {
+			msg.panel.cancel = nil
+			msg.panel.data = msg.data
+			msg.panel.err = msg.err
+			if msg.err == nil {
+				m.cachedVideo = msg.panel.video.ID
+				m.cachedDetails = msg.data
+			}
+		}
+		return m, nil
+
+	case playlistMsg:
+		if msg.request != m.pendingPlaylist {
+			return m, nil
+		}
+		m.pendingPlaylist = nil
+		if msg.err != nil {
+			m.status = m.str.playlistErr + msg.err.Error()
+			return m, nil
+		}
+		m.playlist = msg.list
+		m.cursors[TabPlaylist], m.offsets[TabPlaylist] = 0, 0
+		if msg.request.seq == m.searchSeq && m.tab == msg.request.tab && m.details == nil && !m.searchMode && !msg.request.enqueue {
+			m.tab = TabPlaylist
+		}
+		m.status = fmt.Sprintf("%s (%d) · %s", msg.list.Title, len(msg.list.Items), m.str.queueAll)
+		if msg.request.enqueue {
+			m.enqueuePlaylist()
+		}
+		return m, m.maybeRenderPreviewCmd()
 
 	case searchDoneMsg:
 		if msg.seq != m.searchSeq {
@@ -686,6 +732,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, waitDownloadCmd(m.dlUpdates)
 
 	case tea.KeyMsg:
+		if m.details != nil {
+			return m.handleDetailKey(msg)
+		}
 		if m.tracks != nil {
 			return m.handleTrackKey(msg)
 		}
@@ -736,6 +785,11 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.showHelp = !m.showHelp
 		return m, nil
 	case "esc":
+		if !m.showHelp && m.pendingPlaylist != nil {
+			m.pendingPlaylist.cancel()
+			m.pendingPlaylist = nil
+			m.status = ""
+		}
 		m.showHelp = false
 		return m, nil
 	case "/":
@@ -762,6 +816,8 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.switchTab(TabDownloads)
 	case "7":
 		return m.switchTab(TabSubscriptions)
+	case "8":
+		return m.switchTab(TabPlaylist)
 
 	// List movement
 	case "L":
@@ -791,6 +847,18 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 	// Actions on selected video
+	case "i", "C":
+		return m, m.openDetails(msg.String() == "C")
+	case "A":
+		if m.tab == TabPlaylist {
+			if m.pendingPlaylist != nil {
+				m.pendingPlaylist.enqueue = true
+			} else {
+				m.enqueuePlaylist()
+			}
+		} else if v, ok := m.selectedVideo(); ok && v.IsPlaylist {
+			return m, m.openPlaylist(v.URL, true)
+		}
 	case "enter":
 		if m.tab == TabSubscriptions && m.currentLen() > 0 {
 			sub := m.subscriptions[m.cursors[m.tab]]
@@ -801,6 +869,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		v, ok := m.selectedVideo()
 		if !ok {
 			return m, nil
+		}
+		if v.IsPlaylist {
+			return m, m.openPlaylist(v.URL, false)
 		}
 		if err := m.ctrl.Play(v, m.audioOnly, true); err != nil {
 			m.status = m.str.mpvErr + err.Error()
@@ -816,6 +887,9 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		v, ok := m.selectedVideo()
 		if !ok {
 			return m, nil
+		}
+		if v.IsPlaylist {
+			return m, m.openPlaylist(v.URL, true)
 		}
 		if err := m.ctrl.Enqueue(v, m.audioOnly); err != nil {
 			m.status = m.str.queueErr + err.Error()
@@ -843,6 +917,10 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "b":
 		v, ok := m.selectedVideo()
 		if !ok {
+			return m, nil
+		}
+		if v.IsPlaylist {
+			m.status = m.str.playlistHint
 			return m, nil
 		}
 		added, err := m.store.ToggleBookmark(v)
@@ -884,6 +962,10 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "d":
 		v, ok := m.selectedVideo()
 		if !ok {
+			return m, nil
+		}
+		if v.IsPlaylist {
+			m.status = m.str.playlistHint
 			return m, nil
 		}
 		m.startDownload(v)

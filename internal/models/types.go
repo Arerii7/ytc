@@ -7,7 +7,23 @@ type SearchPage struct {
 	Continuation string      `json:"continuation"`
 }
 
+type Chapter struct {
+	Title string  `json:"title"`
+	Start float64 `json:"start_time"`
+}
+
+type VideoDetails struct {
+	Description string    `json:"description"`
+	Chapters    []Chapter `json:"chapters"`
+}
+
+type Playlist struct {
+	Title string
+	Items []VideoItem
+}
+
 type VideoItem struct {
+	IsPlaylist  bool   `json:"is_playlist,omitempty"`
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Channel     string `json:"channel"`

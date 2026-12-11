@@ -105,4 +105,17 @@ func TestLocalMPV(t *testing.T) {
 	if !st.Paused || math.Abs(st.Position-pos) > 0.05 || !st.Active {
 		t.Fatal(st)
 	}
+	for _, step := range []struct {
+		id  string
+		pos float64
+	}{{"test", 3.25}, {"test", 0}, {"other", 11.5}} {
+		video := models.VideoItem{ID: step.id, URL: d + "/test.mkv"}
+		if err := c.PlayChapter(video, false, step.pos); err != nil {
+			t.Fatal(err)
+		}
+		wait(func() bool {
+			st := c.State()
+			return st.VideoID == step.id && math.Abs(st.Position-step.pos) < 0.06
+		})
+	}
 }

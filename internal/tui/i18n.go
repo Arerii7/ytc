@@ -62,6 +62,18 @@ type uiStrings struct {
 	labelViews       string
 	labelDate        string
 	labelStatus      string
+	description      string
+	chapters         string
+	noChapters       string
+	noDescription    string
+	fetchDetails     string
+	detailHint       string
+	playlist         string
+	emptyPlaylist    string
+	openingPlaylist  string
+	playlistErr      string
+	playlistHint     string
+	queueAll         string
 	actionHint       string
 	queueWord        string
 	playerStoppedBar string
@@ -71,7 +83,7 @@ type uiStrings struct {
 func getStrings(lang string) uiStrings {
 	if lang == "ru" {
 		return uiStrings{
-			tabs:             [tabCount]string{"1:Поиск", "2:Лента", "3:История", "4:Закладки", "5:Очередь", "6:Загрузки", "7:Подписки"},
+			tabs:             [tabCount]string{"1:Поиск", "2:Лента", "3:История", "4:Закладки", "5:Очередь", "6:Загрузки", "7:Подписки", "8:Плейлист"},
 			subHint:          "Enter открыть канал · x отписаться",
 			initMsg:          "Инициализация ytc...",
 			searchHint:       "Поиск YouTube (Enter — искать, Esc — назад)...",
@@ -132,7 +144,19 @@ func getStrings(lang string) uiStrings {
 			labelViews:       "Просмотры: ",
 			labelDate:        "Дата: ",
 			labelStatus:      "Статус: ",
-			actionHint:       "Enter: играть | a: очередь | b: закл. | S: подписка | d: скачать",
+			description:      "Описание",
+			chapters:         "Главы",
+			noChapters:       "У видео нет глав",
+			noDescription:    "Описание отсутствует",
+			fetchDetails:     "Загрузка…",
+			detailHint:       "Tab ⇄ · Enter ↵ · Esc назад",
+			playlist:         "Плейлист",
+			emptyPlaylist:    "Вставь ссылку на плейлист в поиск или открой его из результатов.",
+			openingPlaylist:  "Загрузка плейлиста… Esc отменить",
+			playlistErr:      "Ошибка плейлиста: ",
+			playlistHint:     "Enter открыть · A в очередь",
+			queueAll:         "A весь плейлист в очередь",
+			actionHint:       "i описание · C главы · a очередь",
 			queueWord:        "Очередь",
 			playerStoppedBar: "■ Плеер остановлен | Space: пауза | [/]: ±10с | m: аудио/видео | f: фильтр | ?: справка",
 			helpText: `
@@ -142,10 +166,12 @@ func getStrings(lang string) uiStrings {
     /                 Поиск YouTube
     j / k  (↑ / ↓)    Вверх / вниз по списку
     g / G             В начало / конец списка
-    Tab / 1..7        Переключение вкладок (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions)
+    Tab / 1..8        Переключение вкладок (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions, Playlist)
 
   Действия с видео:
-    Enter             Воспроизвести (с автопродолжением с места остановки)
+    i / C             Описание / главы (Tab сменить, ↑↓ выбрать, Enter перейти, Esc назад)
+    A                 Добавить весь плейлист в очередь
+    Enter             Воспроизвести видео, открыть плейлист или канал
     a                 Добавить в очередь воспроизведения
     x                 Удалить из очереди или отписаться во вкладке Подписки
     b                 Добавить / убрать из закладок
@@ -153,7 +179,7 @@ func getStrings(lang string) uiStrings {
     c                 Открыть видео канала выбранного ролика
     d                 Скачать видео/аудио в папку загрузок
     L                 Загрузить ещё результаты InnerTube (автоматически в конце списка)
-    f                 Сменить фильтр поиска (relevance / date / views / long / medium / short)
+    f                 Сменить фильтр поиска (relevance / date / views / long / medium / short / playlists)
     H                 Показать / скрыть Shorts
     r                 Обновить текущую вкладку (RSS-ленту)
 
@@ -174,7 +200,7 @@ func getStrings(lang string) uiStrings {
 	}
 
 	return uiStrings{
-		tabs:             [tabCount]string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads", "7:Subscriptions"},
+		tabs:             [tabCount]string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads", "7:Subscriptions", "8:Playlist"},
 		subHint:          "Enter open channel · x unsubscribe",
 		initMsg:          "Initializing ytc...",
 		searchHint:       "Search YouTube (Enter to search, Esc to cancel)...",
@@ -235,7 +261,19 @@ func getStrings(lang string) uiStrings {
 		labelViews:       "Views: ",
 		labelDate:        "Published: ",
 		labelStatus:      "Status: ",
-		actionHint:       "Enter: play | a: queue | b: bookmark | S: sub | d: download",
+		description:      "Description",
+		chapters:         "Chapters",
+		noChapters:       "No chapters",
+		noDescription:    "No description",
+		fetchDetails:     "Loading…",
+		detailHint:       "Tab ⇄ · Enter jump · Esc back",
+		playlist:         "Playlist",
+		emptyPlaylist:    "Paste a playlist URL in search or open a playlist from the results.",
+		openingPlaylist:  "Loading playlist… Esc cancel",
+		playlistErr:      "Playlist error: ",
+		playlistHint:     "Enter open · A queue all",
+		queueAll:         "A queue playlist",
+		actionHint:       "i description · C chapters · a queue",
 		queueWord:        "Queue",
 		playerStoppedBar: "■ Stopped | Space: pause | [/]: ±10s | m: audio/video | f: filter | ?: help",
 		helpText: `
@@ -245,10 +283,12 @@ func getStrings(lang string) uiStrings {
     /                 Search YouTube
     j / k  (↑ / ↓)    Move up / down
     g / G             Jump to top / bottom
-    Tab / 1..7        Switch tabs (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions)
+    Tab / 1..8        Switch tabs (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions, Playlist)
 
   Video actions:
-    Enter             Play selected video (auto-resumes saved timestamp)
+    i / C             Description / chapters (Tab switch, ↑↓ select, Enter jump, Esc back)
+    A                 Queue the entire playlist
+    Enter             Play video, open playlist or channel
     a                 Add to playback queue
     x                 Remove from queue or unsubscribe in Subscriptions
     b                 Toggle bookmark
@@ -256,7 +296,7 @@ func getStrings(lang string) uiStrings {
     c                 Open selected video's channel
     d                 Download video/audio to download folder
     L                 Load more InnerTube results (automatic at the end of the list)
-    f                 Cycle search filter (relevance / date / views / long / medium / short)
+    f                 Cycle search filter (relevance / date / views / long / medium / short / playlists)
     H                 Toggle Shorts visibility
     r                 Refresh current tab (re-fetch RSS feed)
 

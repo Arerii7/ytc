@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,29 +78,33 @@ func (p *Provider) SearchPage(ctx context.Context, query, filter, continuation s
 		}
 	}
 
-	items, err := p.searchYtdlp(ctx, query, p.cfg.SearchLimit, hideShorts)
+	items, err := p.searchYtdlp(ctx, query, filter, p.cfg.SearchLimit, hideShorts)
 	return models.SearchPage{Items: items}, "yt-dlp", err
 }
 
 type ytdlpFlatEntry struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	Channel     string  `json:"channel"`
-	Uploader    string  `json:"uploader"`
-	ChannelID   string  `json:"channel_id"`
-	Duration    float64 `json:"duration"`
-	DurationStr string  `json:"duration_string"`
-	ViewCount   int64   `json:"view_count"`
-	UploadDate  string  `json:"upload_date"`
-	Thumbnail   string  `json:"thumbnail"`
-	URL         string  `json:"url"`
-	WebpageURL  string  `json:"webpage_url"`
-	IsLive      bool    `json:"is_live"`
+	Availability string  `json:"availability"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	Channel      string  `json:"channel"`
+	Uploader     string  `json:"uploader"`
+	ChannelID    string  `json:"channel_id"`
+	Duration     float64 `json:"duration"`
+	DurationStr  string  `json:"duration_string"`
+	ViewCount    int64   `json:"view_count"`
+	UploadDate   string  `json:"upload_date"`
+	Thumbnail    string  `json:"thumbnail"`
+	URL          string  `json:"url"`
+	WebpageURL   string  `json:"webpage_url"`
+	IsLive       bool    `json:"is_live"`
 }
 
-func (p *Provider) searchYtdlp(ctx context.Context, query string, limit int, hideShorts bool) ([]models.VideoItem, error) {
+func (p *Provider) searchYtdlp(ctx context.Context, query, filter string, limit int, hideShorts bool) ([]models.VideoItem, error) {
 	target := fmt.Sprintf("ytsearch%d:%s", limit, query)
-	args := append(p.baseYtdlpArgs(), "--flat-playlist", "--dump-json", "--no-warnings", target)
+	if filter == "playlists" {
+		target = "https://www.youtube.com/results?sp=EgIQAw%3D%3D&search_query=" + url.QueryEscape(query)
+	}
+	args := append(p.baseYtdlpArgs(), "--flat-playlist", "--playlist-end", strconv.Itoa(limit), "--dump-json", "--no-warnings", target)
 	return p.runFlatList(ctx, args, hideShorts)
 }
 
@@ -162,6 +167,10 @@ func ParseYtdlpJSONLine(line string) (models.VideoItem, bool) {
 	if err := json.Unmarshal([]byte(line), &e); err != nil || e.ID == "" {
 		return models.VideoItem{}, false
 	}
+	return e.videoItem(), true
+}
+
+func (e ytdlpFlatEntry) videoItem() models.VideoItem {
 	channel := e.Channel
 	if channel == "" {
 		channel = e.Uploader
@@ -185,6 +194,11 @@ func ParseYtdlpJSONLine(line string) (models.VideoItem, bool) {
 	if thumb == "" && len(e.ID) == 11 {
 		thumb = fmt.Sprintf("https://i.ytimg.com/vi/%s/hqdefault.jpg", e.ID)
 	}
+	playlist := PlaylistURL(url)
+	isPlaylist := playlist != "" && strings.Contains(url, "/playlist?")
+	if isPlaylist {
+		url = playlist
+	}
 	isShort := strings.Contains(url, "/shorts/")
 	return models.VideoItem{
 		ID:          e.ID,
@@ -199,7 +213,8 @@ func ParseYtdlpJSONLine(line string) (models.VideoItem, bool) {
 		URL:         url,
 		IsLive:      e.IsLive,
 		IsShort:     isShort,
-	}, true
+		IsPlaylist:  isPlaylist,
+	}
 }
 
 func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOnly bool, onProgress func(float64)) (string, error) {

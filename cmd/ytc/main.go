@@ -150,7 +150,7 @@ func main() {
 	query := strings.TrimSpace(strings.Join(flag.Args(), " "))
 
 	// Mode 2: Direct URL playback (YouTube or any yt-dlp supported URL)
-	if strings.HasPrefix(query, "http://") || strings.HasPrefix(query, "https://") {
+	if provider.PlaylistURL(query) == "" && (strings.HasPrefix(query, "http://") || strings.HasPrefix(query, "https://")) {
 		fmt.Println("Fetching metadata...")
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		v, err := prov.ResolveURL(ctx, query)

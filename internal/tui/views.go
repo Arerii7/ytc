@@ -76,10 +76,13 @@ func (m *Model) renderHeader() string {
 		searchLabel = styleAccent.Render(" / ")
 	}
 	loadingPart := ""
-	if m.loading || m.loadingMore || m.loadingFeed {
+	if m.loading || m.loadingMore || m.loadingFeed || m.pendingPlaylist != nil {
 		loadingPart = " " + m.spinner.View()
 	}
 	searchRow := searchLabel + m.input.View() + loadingPart
+	if m.tab == TabPlaylist && !m.searchMode && len(m.playlist.Items) > 0 {
+		searchRow = styleAccent.Render(truncate(fmt.Sprintf(" %s · %d · %s", m.str.queueAll, len(m.playlist.Items), m.playlist.Title), m.width))
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, topRow, searchRow)
 }
@@ -88,6 +91,9 @@ func (m *Model) renderBody() string {
 	bodyH := m.visibleRows() + 2
 	leftW := m.leftPaneWidth()
 
+	if m.width < 80 && m.details != nil {
+		return styleBorder.Width(leftW).Height(bodyH).Render(m.renderDetails(m.detailWidth(), bodyH))
+	}
 	leftContent := m.renderList(leftW - 2)
 	leftPane := styleBorder.Width(leftW).Height(bodyH).MaxHeight(bodyH + 2).Render(leftContent)
 
@@ -109,6 +115,8 @@ func (m *Model) renderList(innerW int) string {
 	n := m.currentLen()
 	if n == 0 {
 		switch m.tab {
+		case TabPlaylist:
+			return styleDim.Render(m.str.emptyPlaylist)
 		case TabSearch:
 			return styleDim.Render(m.str.emptySearch)
 		case TabFeed, TabSubscriptions:
@@ -172,8 +180,15 @@ func (m *Model) formatRow(idx, maxW int) string {
 	var v models.VideoItem
 	var extra string
 	switch m.tab {
+	case TabPlaylist:
+		v = m.playlist.Items[idx]
+		prefix += fmt.Sprintf("%d. ", idx+1)
+		extra = v.Duration
 	case TabSearch:
 		v = m.searchItems[idx]
+		if v.IsPlaylist {
+			return truncate(prefix+"["+m.str.playlist+"] "+v.Title, maxW)
+		}
 		extra = v.Duration
 	case TabFeed:
 		v = m.feedItems[idx]
@@ -208,6 +223,9 @@ func (m *Model) formatRow(idx, maxW int) string {
 }
 
 func (m *Model) renderDetailPane(innerW, maxLines int) string {
+	if m.details != nil {
+		return m.renderDetails(innerW, maxLines)
+	}
 	if m.tab == TabSubscriptions {
 		if m.currentLen() == 0 {
 			return ""
@@ -259,7 +277,11 @@ func (m *Model) renderDetailPane(innerW, maxLines int) string {
 	}
 
 	parts = append(parts, "")
-	parts = append(parts, styleDim.Render(truncate(m.str.actionHint, innerW)))
+	hint := m.str.actionHint
+	if v.IsPlaylist {
+		hint = m.str.playlistHint
+	}
+	parts = append(parts, styleDim.Render(truncate(hint, innerW)))
 
 	joined := strings.Join(parts, "\n")
 	if maxLines > 0 {

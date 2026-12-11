@@ -49,3 +49,20 @@ func TestDetectPreviewSupportAndDoctor(t *testing.T) {
 		t.Fatalf("unexpected doctor output:\n%s", out)
 	}
 }
+
+func TestPlaylistURL(t *testing.T) {
+	for _, raw := range []string{"https://youtube.com/playlist?list=PL_1", "https://youtu.be/abc?list=PL_1", "music.youtube.com/watch?v=foo&list=PL_1&index=2"} {
+		if got := PlaylistURL(raw); got != "https://www.youtube.com/playlist?list=PL_1" {
+			t.Fatal(raw, got)
+		}
+	}
+	for _, raw := range []string{"https://youtube.com/watch?v=abc", "https://example.com/playlist?list=PL_1", "some playlist"} {
+		if PlaylistURL(raw) != "" {
+			t.Fatal(raw)
+		}
+	}
+	item, ok := ParseYtdlpJSONLine(`{"id":"PL_1","url":"https://www.youtube.com/playlist?list=PL_1"}`)
+	if !ok || !item.IsPlaylist {
+		t.Fatal(item)
+	}
+}

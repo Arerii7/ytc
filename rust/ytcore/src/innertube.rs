@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct VideoItem {
     pub id: String,
     pub title: String,
@@ -16,6 +16,8 @@ pub struct VideoItem {
     pub url: String,
     pub is_live: bool,
     pub is_short: bool,
+    #[serde(default)]
+    pub is_playlist: bool,
 }
 
 pub fn build_agent(proxy: Option<&str>, timeout_secs: u64) -> Result<ureq::Agent, String> {
@@ -37,6 +39,7 @@ fn filter_to_params(filter: &str) -> Option<&'static str> {
     match filter.trim().to_lowercase().as_str() {
         "date" | "upload_date" | "newest" => Some("CAI%3D"),
         "views" | "view_count" => Some("CAM%3D"),
+        "playlists" => Some("EgIQAw%3D%3D"),
         "short" => Some("EgQQARgB"),
         "medium" => Some("EgQQARgD"),
         "long" => Some("EgQQARgC"),
@@ -224,6 +227,12 @@ fn collect_video_renderers(
 
     match val {
         Value::Object(map) => {
+            if let Some(item) = parse_playlist(val) {
+                if seen.insert(item.id.clone()) {
+                    out.push(item);
+                }
+                return;
+            }
             if let Some(vr) = map.get("videoRenderer") {
                 if let Some(item) = parse_video_renderer(vr) {
                     let skip = hide_shorts && item.is_short;
@@ -250,6 +259,47 @@ fn collect_video_renderers(
         }
         _ => {}
     }
+}
+
+fn parse_playlist(value: &Value) -> Option<VideoItem> {
+    let (id, title, thumbnail, channel) = if let Some(p) = value.get("playlistRenderer") {
+        (
+            p["playlistId"].as_str()?,
+            extract_text(p.get("title")),
+            p.pointer("/thumbnails/0/thumbnails"),
+            extract_text(p.get("shortBylineText").or_else(|| p.get("longBylineText"))),
+        )
+    } else {
+        let p = value.get("lockupViewModel")?;
+        if p["contentType"] != "LOCKUP_CONTENT_TYPE_PLAYLIST" {
+            return None;
+        }
+        let metadata = &p["metadata"]["lockupMetadataViewModel"];
+        (
+            p["contentId"].as_str()?,
+            metadata["title"]["content"].as_str()?.to_owned(),
+            p.pointer("/contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel/image/sources"),
+            metadata.pointer("/metadata/contentMetadataViewModel/metadataRows/0/metadataParts/0/text/content")
+                .and_then(Value::as_str).unwrap_or_default().to_owned(),
+        )
+    };
+    if id.is_empty() || title.is_empty() {
+        return None;
+    }
+    Some(VideoItem {
+        id: id.to_owned(),
+        title,
+        channel,
+        url: format!("https://www.youtube.com/playlist?list={id}"),
+        thumbnail: thumbnail
+            .and_then(Value::as_array)
+            .and_then(|images| images.last())
+            .and_then(|image| image["url"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        is_playlist: true,
+        ..Default::default()
+    })
 }
 
 fn extract_text(val: Option<&Value>) -> String {
@@ -380,12 +430,29 @@ fn parse_video_renderer(vr: &Value) -> Option<VideoItem> {
         thumbnail,
         is_live,
         is_short,
+        is_playlist: false,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playlists_in_search() {
+        let response = json!([
+            {"playlistRenderer":{"playlistId":"PLone","title":{"simpleText":"One"}}},
+            {"lockupViewModel":{"contentId":"PLtwo","contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST",
+              "metadata":{"lockupMetadataViewModel":{"title":{"content":"Two"}}}}},
+            {"playlistRenderer":{"playlistId":"PLone","title":{"simpleText":"Duplicate"}}},
+            {"lockupViewModel":{"contentId":"abc","contentType":"LOCKUP_CONTENT_TYPE_VIDEO"}}
+        ]);
+        let items = parse_search_response(&response, 0, true);
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|v| v.is_playlist));
+        assert_eq!(items[0].title, "One");
+        assert_eq!(items[1].url, "https://www.youtube.com/playlist?list=PLtwo");
+    }
 
     #[test]
     fn channel_references() {

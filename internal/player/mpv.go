@@ -93,13 +93,31 @@ func (c *Controller) Play(video models.VideoItem, audioOnly bool, resume bool) e
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	return c.playLocked(video, audioOnly, resume, 0)
+}
+
+// PlayChapter seeks the selected video in place, or starts it at the
+// chapter timestamp without applying the saved history position.
+func (c *Controller) PlayChapter(video models.VideoItem, audioOnly bool, start float64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Active && c.current != nil && c.current.ID == video.ID {
+		if c.loading {
+			c.pendingStartPos = start
+			return nil
+		}
+		_, err := c.sendCommandLocked("seek", start, "absolute+exact")
+		return err
+	}
+	return c.playLocked(video, audioOnly, false, start)
+}
+
+func (c *Controller) playLocked(video models.VideoItem, audioOnly, resume bool, startPos float64) error {
 	if c.closed {
 		return errors.New("player controller is closed")
 	}
-
 	c.saveCurrentPositionLocked()
 
-	var startPos float64
 	if resume && c.store != nil && video.ID != "" && !video.IsLive {
 		if pos, err := c.store.GetPosition(video.ID); err == nil && pos > 5 {
 			if video.DurationSec <= 0 || pos < float64(video.DurationSec)-15 {
@@ -194,16 +212,24 @@ func (c *Controller) loadSponsorSegments(videoID string) {
 }
 
 func (c *Controller) Enqueue(video models.VideoItem, audioOnly bool) error {
+	return c.EnqueueMany([]models.VideoItem{video}, audioOnly)
+}
+
+func (c *Controller) EnqueueMany(items []models.VideoItem, audioOnly bool) error {
 	c.mu.Lock()
-	idle := c.current == nil || !c.state.Active
-	if !idle {
-		c.queue = append(c.queue, video)
-		c.state.QueueLen = len(c.queue)
-		c.mu.Unlock()
+	defer c.mu.Unlock()
+	if len(items) == 0 {
 		return nil
 	}
-	c.mu.Unlock()
-	return c.Play(video, audioOnly, true)
+	if c.current == nil || !c.state.Active {
+		if err := c.playLocked(items[0], audioOnly, true, 0); err != nil {
+			return err
+		}
+		items = items[1:]
+	}
+	c.queue = append(c.queue, items...)
+	c.state.QueueLen = len(c.queue)
+	return nil
 }
 
 func (c *Controller) RemoveFromQueue(index int) {

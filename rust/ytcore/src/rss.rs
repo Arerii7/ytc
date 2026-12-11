@@ -154,6 +154,7 @@ pub fn parse_rss_xml(xml: &str) -> Vec<VideoItem> {
                             thumbnail: thumb,
                             is_live: false,
                             is_short: false,
+                            is_playlist: false,
                         });
                     }
                 }

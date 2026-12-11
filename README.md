@@ -86,6 +86,18 @@ ytc "https://youtu.be/..."   # play a direct URL (YouTube or any yt-dlp site)
 ytc --doctor                 # verify dependencies and terminal preview support
 ```
 
+### Descriptions, chapters and playlists
+
+Press `i` for the selected video's description or `C` for chapters. In the right pane, `Tab` switches sections, `↑` / `↓` scroll or select a chapter, `Enter` jumps to it through mpv and `Esc` returns to the list. If another video is playing, the selected video starts at the chapter.
+
+Open a playlist from the command line, paste its URL into search or press `Enter` on a playlist result. Use `f` to cycle to the `playlists` filter. Video links containing a `list` parameter open the whole playlist.
+
+```bash
+ytc "https://www.youtube.com/playlist?list=PLRAV69dS1uWQGDQoBYMZWKjzuhCaOnBpa"
+```
+
+On tab `8`, press `a` to queue a single video or `A` to queue all available videos in order. When the player is idle, the first video starts immediately. Tab `1` keeps your search results.
+
 ### Local subscriptions
 
 ```bash
@@ -121,8 +133,10 @@ Import merges subscriptions by channel ID and keeps existing names. It accepts Y
 | :--- | :--- |
 | `/` | Focus search bar (`Enter` to search, `Esc` to cancel) |
 | `j` / `k` (`↑` / `↓`), `g` / `G` | Move cursor / jump to top or bottom |
+| `i` / `C` | Show description / chapters |
+| `A` | Queue entire playlist |
 | `L` | Load more InnerTube results (automatic at the end of the list) |
-| `Tab` / `Shift+Tab` / `1`–`7` | Switch tabs (`Search`, `Feed`, `History`, `Bookmarks`, `Queue`, `Downloads`, `Subscriptions`) |
+| `Tab` / `Shift+Tab` / `1`–`8` | Switch tabs (`Search`, `Feed`, `History`, `Bookmarks`, `Queue`, `Downloads`, `Subscriptions`, `Playlist`) |
 | `Enter` | Play selected video (auto-resumes saved position) |
 | `a` | Add selected video to playback queue |
 | `x` | Remove from queue or unsubscribe in Subscriptions |
@@ -130,7 +144,7 @@ Import merges subscriptions by channel ID and keeps existing names. It accepts Y
 | `S` | Subscribe / unsubscribe to selected video's channel |
 | `c` | Browse selected video's channel |
 | `d` | Download selected video (respects video/audio mode) |
-| `f` | Cycle search filter (`relevance`, `date`, `views`, `long`, `medium`, `short`) |
+| `f` | Cycle search filter (`relevance`, `date`, `views`, `long`, `medium`, `short`, `playlists`) |
 | `H` | Toggle Shorts visibility |
 | `r` | Refresh current tab (re-fetches RSS feed) |
 | `Q` | Cycle quality (360p / 480p / 720p / 1080p / best) |

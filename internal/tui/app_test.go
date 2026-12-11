@@ -219,6 +219,10 @@ func TestSubscriptionsTab(t *testing.T) {
 		t.Fatal("expected empty subscriptions")
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if m.tab != TabPlaylist {
+		t.Fatal("expected playlist after subscriptions")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
 	if m.tab != TabSearch {
 		t.Fatal("tab wrap")
 	}

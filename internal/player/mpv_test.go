@@ -174,3 +174,18 @@ func TestPersistentIPCLifecycle(t *testing.T) {
 		t.Fatalf("expected saved position 105.0, got %v (err=%v)", saved, err)
 	}
 }
+
+func TestEnqueueMany(t *testing.T) {
+	c := NewController(config.Default(), nil)
+	defer c.Close()
+	c.current = &models.VideoItem{ID: "playing"}
+	c.state.Active = true
+	c.queue = []models.VideoItem{{ID: "existing"}}
+	if err := c.EnqueueMany([]models.VideoItem{{ID: "a"}, {ID: "b"}, {ID: "a"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	queue := c.Queue()
+	if c.State().QueueLen != 4 || len(queue) != 4 || queue[0].ID != "existing" || queue[1].ID != "a" || queue[2].ID != "b" || queue[3].ID != "a" {
+		t.Fatal(queue)
+	}
+}
