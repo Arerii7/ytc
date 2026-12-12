@@ -255,11 +255,24 @@ func (c *Controller) EnqueueMany(items []models.VideoItem, audioOnly bool) error
 func (c *Controller) RemoveFromQueue(index int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.removeFromQueueLocked(index)
+}
+
+// RemoveFromQueueIfUnchanged checks the displayed snapshot under the same lock
+// as deletion. An end-file event may have advanced the queue since the last tick.
+func (c *Controller) RemoveFromQueueIfUnchanged(index int, displayed []models.VideoItem) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Equal(c.queue, displayed) && c.removeFromQueueLocked(index)
+}
+
+func (c *Controller) removeFromQueueLocked(index int) bool {
 	if index < 0 || index >= len(c.queue) {
-		return
+		return false
 	}
 	c.queue = slices.Delete(c.queue, index, index+1)
 	c.state.QueueLen = len(c.queue)
+	return true
 }
 
 func (c *Controller) Next() error {
@@ -289,6 +302,21 @@ func (c *Controller) TogglePause() error {
 		return nil
 	}
 	_, err := c.sendCommandLocked("cycle", "pause")
+	return err
+}
+
+// SeekTimeline applies a click only to the playback instance the user saw.
+// The last time-pos event may be stale, so send an absolute position.
+func (c *Controller) SeekTimeline(playbackID uint64, position float64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation != playbackID || !c.state.Active || c.conn == nil {
+		return ErrNoPlayback
+	}
+	if c.loading {
+		return ErrLoading
+	}
+	_, err := c.sendCommandLocked("seek", position, "absolute+exact")
 	return err
 }
 
@@ -338,9 +366,25 @@ func (c *Controller) finishPlaybackLocked() {
 func (c *Controller) State() models.PlayerState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.stateLocked()
+}
+
+func (c *Controller) stateLocked() models.PlayerState {
 	st := c.state
+	st.PlaybackID = c.generation
 	st.QueueLen = len(c.queue)
 	return st
+}
+
+// Snapshot reads state and queue under one lock. Reuse the caller's copy
+// when unchanged, never exposing the controller's mutable backing array.
+func (c *Controller) Snapshot(previous []models.VideoItem) (models.PlayerState, []models.VideoItem) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !slices.Equal(previous, c.queue) {
+		previous = slices.Clone(c.queue)
+	}
+	return c.stateLocked(), previous
 }
 
 func (c *Controller) Queue() []models.VideoItem {

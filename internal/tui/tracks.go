@@ -6,7 +6,6 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Arerii7/ytc/internal/player"
 )
@@ -117,9 +116,9 @@ func (m *Model) handleTrackKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		track := rows[*cursor]
 		if err := m.ctrl.SelectTrack(menu.list, track); err != nil {
-			m.status = m.playerError(err)
+			m.notify(m.playerError(err))
 		} else {
-			m.status = m.str.trackTabs[menu.tab] + " · " + m.trackLabel(track)
+			m.notify(m.str.trackTabs[menu.tab] + " · " + m.trackLabel(track))
 		}
 		m.tracks = nil
 	}
@@ -131,9 +130,9 @@ func (m *Model) renderTrackMenu() string {
 	width := max(1, min(64, m.width-6))
 	var tabs []string
 	for i, name := range m.str.trackTabs {
-		style := styleTabInactive
+		style := m.styles["muted"]
 		if i == menu.tab {
-			style = styleTabActive
+			style = m.styles["active"]
 		}
 		tabs = append(tabs, style.Render(truncate(name, max(1, width/2-3))))
 	}
@@ -152,13 +151,12 @@ func (m *Model) renderTrackMenu() string {
 		}
 		label := padRight(marker+m.trackLabel(rows[i]), width-2)
 		if i == cursor {
-			label = styleSelected.Render("› " + label)
+			label = m.paint("selected", "› "+label)
 		} else {
 			label = "  " + label
 		}
 		lines = append(lines, label)
 	}
-	lines = append(lines, "", styleDim.Render(truncate(m.str.trackHint, width)))
-	box := styleBorder.Padding(0, 1).Width(width + 2).MaxWidth(m.width).MaxHeight(m.height).Render(strings.Join(lines, "\n"))
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+	lines = append(lines, "", m.paint("muted", truncate(m.str.trackHint, width)))
+	return m.modal(m.str.actions["T"], width+4, lines)
 }

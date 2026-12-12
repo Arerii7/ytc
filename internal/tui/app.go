@@ -38,8 +38,10 @@ const (
 var searchFilters = []string{"relevance", "date", "views", "long", "medium", "short", "playlists"}
 
 type Options struct {
-	InitialQuery string
-	InitialTab   Tab
+	Settings      *config.Settings
+	Theme, Layout string
+	InitialQuery  string
+	InitialTab    Tab
 }
 
 type searchDoneMsg struct {
@@ -57,6 +59,7 @@ type feedDoneMsg struct {
 }
 
 type channelDoneMsg struct {
+	origin  Tab
 	seq     int
 	channel string
 	items   []models.VideoItem
@@ -85,12 +88,20 @@ type downloadUpdateMsg struct {
 }
 
 type Model struct {
-	cfg      config.Config
-	str      uiStrings
-	store    *storage.Store
-	prov     *provider.Provider
-	ctrl     *player.Controller
-	cacheDir string
+	ui                                    config.Settings
+	styles                                themeStyles
+	cliTheme, cliLayout                   string
+	commands                              *commandMenu
+	helpOffset                            int
+	statusUntil                           time.Time
+	subscribed, marked                    map[string]bool
+	spinnerRunning, initialized, searched bool
+	cfg                                   config.Config
+	str                                   uiStrings
+	store                                 *storage.Store
+	prov                                  *provider.Provider
+	ctrl                                  *player.Controller
+	cacheDir                              string
 
 	width  int
 	height int
@@ -114,23 +125,24 @@ type Model struct {
 	status  string
 
 	// Tab data + cursors
-	searchItems   []models.VideoItem
-	searchSeq     int
-	remaining     models.SearchPage
-	loadingMore   bool
-	feedItems     []models.VideoItem
-	subscriptions []models.Subscription
-	feedSeq       int
-	loadingFeed   bool
-	histEntries   []models.HistoryEntry
-	bookmarks     []models.VideoItem
-	queueItems    []models.VideoItem
-	downloads     []models.DownloadTask
-	ctx           context.Context
-	cancel        context.CancelFunc
-	dlWG          sync.WaitGroup
-	dlMu          sync.Mutex
-	dlUpdates     chan downloadUpdateMsg
+	searchItems    []models.VideoItem
+	searchSeq      int
+	remaining      models.SearchPage
+	loadingMore    bool
+	feedItems      []models.VideoItem
+	subscriptions  []models.Subscription
+	feedSeq        int
+	loadingFeed    bool
+	libraryVersion storage.LibraryVersion
+	histEntries    []models.HistoryEntry
+	bookmarks      []models.VideoItem
+	queueItems     []models.VideoItem
+	downloads      []models.DownloadTask
+	ctx            context.Context
+	cancel         context.CancelFunc
+	dlWG           sync.WaitGroup
+	dlMu           sync.Mutex
+	dlUpdates      chan downloadUpdateMsg
 
 	cursors [tabCount]int
 	offsets [tabCount]int
@@ -151,6 +163,7 @@ func NewModel(cfg config.Config, store *storage.Store, prov *provider.Provider, 
 	str := getStrings(config.ResolveLanguage(cfg.Language))
 
 	ti := textinput.New()
+	ti.Prompt = ""
 	ti.Placeholder = str.searchHint
 	ti.CharLimit = 2048
 	ti.Width = 50
@@ -182,23 +195,38 @@ func NewModel(cfg config.Config, store *storage.Store, prov *provider.Provider, 
 		status:     str.startupStatus,
 	}
 
+	m.cliTheme, m.cliLayout = opts.Theme, opts.Layout
+	if opts.Settings != nil {
+		m.ui = *opts.Settings
+	} else {
+		m.ui = config.Builtin()
+		if cfg.UI != nil || cfg.Path != "" {
+			if u, err := cfg.Resolve(opts.Theme, opts.Layout); err == nil {
+				m.ui = u
+			}
+		}
+	}
+	m.styles = m.themeStyles(m.ui.Colors)
 	m.reloadLocalTabs()
 	m.reloadSubscriptions()
 	return m
 }
 
 func (m *Model) Init() tea.Cmd {
+	m.spinnerRunning = true
+	m.initialized = true
 	cmds := []tea.Cmd{
 		m.spinner.Tick,
 		tickPlayerCmd(),
 		waitDownloadCmd(m.ctx, m.dlUpdates),
 	}
 	if m.initQuery != "" {
+		m.tab = TabSearch
 		m.loading = true
-		m.status = m.str.searching + m.initQuery
+		m.notify(m.str.searching + m.initQuery)
 		cmds = append(cmds, m.doSearchCmd(m.initQuery))
 	} else if m.tab == TabFeed {
-		m.status = m.str.loadingRSS
+		m.notify(m.str.loadingRSS)
 		cmds = append(cmds, m.doFetchFeedCmd())
 	} else if m.tab == TabSearch {
 		m.searchMode = true
@@ -243,6 +271,10 @@ func (m *Model) resetPagination() {
 
 func (m *Model) doSearchCmd(query string) tea.Cmd {
 	if url := provider.PlaylistURL(query); url != "" {
+		// Preserve the results and continuation when returning from the playlist.
+		// In-flight pages and channel results must not take over this request.
+		m.searchSeq++
+		m.loadingMore = false
 		m.loading = false
 		return m.openPlaylist(url, false)
 	}
@@ -275,11 +307,7 @@ func (m *Model) appendResults(backend string) {
 	}
 	m.searchItems = append(m.searchItems, m.remaining.Items[:n]...)
 	m.remaining.Items = m.remaining.Items[n:]
-	m.status = fmt.Sprintf(m.str.foundFmt, len(m.searchItems), backend, searchFilters[m.filterIdx])
-}
-
-func (m *Model) loadMoreCmd() tea.Cmd {
-	return m.loadMore(false)
+	m.notify(fmt.Sprintf(m.str.foundFmt, len(m.searchItems), backend, m.str.filters[m.filterIdx]))
 }
 
 func (m *Model) loadMore(manual bool) tea.Cmd {
@@ -292,18 +320,18 @@ func (m *Model) loadMore(manual bool) tea.Cmd {
 	}
 	if m.remaining.Continuation == "" {
 		if manual && len(m.searchItems) > 0 {
-			m.status = m.str.noMoreResults
+			m.notify(m.str.noMoreResults)
 		}
 		return nil
 	}
 	m.loadingMore = true
-	m.status = m.str.loadingMore
+	m.notify(m.str.loadingMore)
 	return m.searchPageCmd("", m.remaining.Continuation)
 }
 
 func (m *Model) atListEndCmd() tea.Cmd {
 	if m.cursors[m.tab] == m.currentLen()-1 {
-		return m.loadMoreCmd()
+		return m.loadMore(false)
 	}
 	return nil
 }
@@ -336,18 +364,19 @@ func (m *Model) doFetchFeedCmd() tea.Cmd {
 
 func (m *Model) doFetchChannelCmd(channelID, channelName string) tea.Cmd {
 	m.resetPagination()
+	origin := m.tab
 	seq := m.searchSeq
 	prov := m.prov
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 20*time.Second)
 		defer cancel()
 		items, err := prov.FetchChannelVideos(ctx, channelID, 25)
-		return channelDoneMsg{seq: seq, channel: channelName, items: items, err: err}
+		return channelDoneMsg{origin: origin, seq: seq, channel: channelName, items: items, err: err}
 	}
 }
 
 func (m *Model) schedulePreviewCmd() tea.Cmd {
-	if m.cfg.PreviewProtocol == "none" || m.cfg.PreviewProtocol == "off" {
+	if m.previewWidth() == 0 {
 		return nil
 	}
 	v, ok := m.selectedVideo()
@@ -359,30 +388,25 @@ func (m *Model) schedulePreviewCmd() tea.Cmd {
 	}
 	m.previewSeq++
 	seq := m.previewSeq
-	return tea.Tick(110*time.Millisecond, func(time.Time) tea.Msg {
+	return tea.Tick(time.Duration(m.ui.Preview.DebounceMS)*time.Millisecond, func(time.Time) tea.Msg {
 		return previewDebounceMsg{seq: seq}
 	})
 }
 
 func (m *Model) maybeRenderPreviewCmd() tea.Cmd {
-	if m.cfg.PreviewProtocol == "none" || m.cfg.PreviewProtocol == "off" {
+	// An in-flight request owns the slot until previewDoneMsg catches up.
+	if m.previewPending != "" {
+		return nil
+	}
+	p := m.geometry().preview
+	if p.w == 0 {
 		return nil
 	}
 	v, ok := m.selectedVideo()
 	if !ok || v.ID == "" || v.Thumbnail == "" {
 		return nil
 	}
-	if _, cached := m.previews[v.ID]; cached || m.previewPending == v.ID {
-		return nil
-	}
-	if m.previewPending != "" {
-		// Another preview is currently downloading; previewDoneMsg will catch up.
-		return nil
-	}
-
-	pw := m.previewWidth()
-	ph := m.previewHeight()
-	if pw < 8 || ph < 4 {
+	if _, cached := m.previews[v.ID]; cached {
 		return nil
 	}
 
@@ -398,53 +422,12 @@ func (m *Model) maybeRenderPreviewCmd() tea.Cmd {
 		if m.ctx.Err() != nil {
 			return nil
 		}
-		res, err := core.RenderPreview(url, vid, cacheDir, uint32(pw), uint32(ph), proto, proxy)
+		res, err := core.RenderPreview(url, vid, cacheDir, uint32(p.w), uint32(p.h), proto, proxy)
 		if err != nil {
 			return previewDoneMsg{epoch: epoch, videoID: vid}
 		}
 		return previewDoneMsg{epoch: epoch, videoID: vid, transmit: res.Transmit, art: res.Display}
 	}
-}
-
-func (m *Model) previewWidth() int {
-	if m.width < 80 {
-		return 0
-	}
-	rightW := m.width - m.leftPaneWidth() - 6
-	if rightW > 48 {
-		return 48
-	}
-	if rightW < 16 {
-		return 0
-	}
-	return rightW
-}
-
-func (m *Model) previewHeight() int {
-	pw := m.previewWidth()
-	// 16:9 aspect ratio for typical ~1:2 terminal cells.
-	h := (pw * 9) / 32
-	maxH := (m.height - 15)
-	if maxH < 6 {
-		maxH = 6
-	}
-	if h > maxH {
-		h = maxH
-	}
-	if h > 16 {
-		h = 16
-	}
-	if h < 5 {
-		h = 5
-	}
-	return h
-}
-
-func (m *Model) leftPaneWidth() int {
-	if m.width < 80 {
-		return m.width - 2
-	}
-	return (m.width * 60) / 100
 }
 
 func (m *Model) invalidateFeed() {
@@ -455,53 +438,57 @@ func (m *Model) invalidateFeed() {
 }
 
 func (m *Model) reloadSubscriptions() {
-	if m.store != nil && m.tab == TabSubscriptions {
+	if m.store != nil {
 		subs, err := m.store.ListSubscriptions()
 		if err != nil {
-			m.status = m.str.subErr + err.Error()
+			m.notify(m.str.subErr + err.Error())
 		} else {
 			m.subscriptions = subs
+			m.subscribed = map[string]bool{}
+			for _, sub := range subs {
+				m.subscribed[sub.ChannelID] = true
+			}
 		}
 		m.clampCursor()
 	}
 }
 
 func (m *Model) reloadLocalTabs() {
-	if m.store != nil {
-		if h, err := m.store.ListHistory(100); err == nil {
+	if m.ctrl != nil {
+		m.playerState, m.queueItems = m.ctrl.Snapshot(m.queueItems)
+	}
+	if m.store == nil {
+		return
+	}
+
+	// Sample before reading. A concurrent write will then be seen next tick.
+	version, err := m.store.LibraryVersion()
+	all := err != nil || m.libraryVersion.External == 0 || version.External != m.libraryVersion.External
+	if all || version.History != m.libraryVersion.History {
+		if h, readErr := m.store.ListHistory(100); readErr == nil {
 			m.histEntries = h
-		}
-		if b, err := m.store.ListBookmarks(); err == nil {
-			m.bookmarks = b
+		} else {
+			err = readErr
 		}
 	}
-	if m.ctrl != nil {
-		m.queueItems = m.ctrl.Queue()
-		m.playerState = m.ctrl.State()
+	if all || version.Bookmarks != m.libraryVersion.Bookmarks {
+		b, readErr := m.store.ListBookmarks()
+		if readErr != nil {
+			return
+		}
+		m.bookmarks = b
+		m.marked = make(map[string]bool, len(b))
+		for _, v := range b {
+			m.marked[v.ID] = true
+		}
+	}
+	if err == nil {
+		m.libraryVersion = version
 	}
 }
 
 func (m *Model) currentLen() int {
-	switch m.tab {
-	case TabPlaylist:
-		return len(m.playlist.Items)
-	case TabSearch:
-		return len(m.searchItems)
-	case TabFeed:
-		return len(m.feedItems)
-	case TabHistory:
-		return len(m.histEntries)
-	case TabBookmarks:
-		return len(m.bookmarks)
-	case TabQueue:
-		return len(m.queueItems)
-	case TabSubscriptions:
-		return len(m.subscriptions)
-	case TabDownloads:
-		return len(m.downloads)
-	default:
-		return 0
-	}
+	return m.count(m.tab)
 }
 
 func (m *Model) selectedVideo() (models.VideoItem, bool) {
@@ -509,24 +496,7 @@ func (m *Model) selectedVideo() (models.VideoItem, bool) {
 	if idx < 0 || idx >= m.currentLen() {
 		return models.VideoItem{}, false
 	}
-	switch m.tab {
-	case TabPlaylist:
-		return m.playlist.Items[idx], true
-	case TabSearch:
-		return m.searchItems[idx], true
-	case TabFeed:
-		return m.feedItems[idx], true
-	case TabHistory:
-		return m.histEntries[idx].Video, true
-	case TabBookmarks:
-		return m.bookmarks[idx], true
-	case TabQueue:
-		return m.queueItems[idx], true
-	case TabDownloads:
-		return m.downloads[idx].Video, true
-	default:
-		return models.VideoItem{}, false
-	}
+	return m.item(idx), m.tab != TabSubscriptions
 }
 
 func (m *Model) clampCursor() {
@@ -546,20 +516,13 @@ func (m *Model) clampCursor() {
 	if vis < 1 {
 		vis = 1
 	}
+	m.offsets[m.tab] = min(m.offsets[m.tab], max(0, n-vis))
 	if m.cursors[m.tab] < m.offsets[m.tab] {
 		m.offsets[m.tab] = m.cursors[m.tab]
 	}
 	if m.cursors[m.tab] >= m.offsets[m.tab]+vis {
 		m.offsets[m.tab] = m.cursors[m.tab] - vis + 1
 	}
-}
-
-func (m *Model) visibleRows() int {
-	h := m.height - 10
-	if h < 4 {
-		return 4
-	}
-	return h
 }
 
 func (m *Model) startDownload(v models.VideoItem) {
@@ -577,7 +540,7 @@ func (m *Model) startDownload(v models.VideoItem) {
 		Status:    models.DownloadRunning,
 	}
 	m.downloads = append([]models.DownloadTask{task}, m.downloads...)
-	m.status = m.str.dlStarted + truncate(v.Title, 42)
+	m.notify(m.str.dlStarted + truncate(v.Title, 42))
 
 	prov := m.prov
 	audio := m.audioOnly
@@ -600,7 +563,30 @@ func (m *Model) startDownload(v models.VideoItem) {
 	})
 }
 
+// Each notification starts a new display interval, even for identical text.
+func (m *Model) notify(text string) {
+	m.status = text
+	m.statusUntil = time.Now().Add(time.Duration(m.ui.Status.Duration) * time.Millisecond)
+}
+
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	model, cmd := m.update(msg)
+	if m.initialized && m.busy() && m.ui.Animations && !m.spinnerRunning {
+		m.spinnerRunning = true
+		cmd = tea.Batch(cmd, m.spinner.Tick)
+	}
+	return model, cmd
+}
+
+func (m *Model) canOpenResults(origin Tab) bool {
+	return m.tab == origin && !m.searchMode && m.details == nil && m.commands == nil && m.tracks == nil && !m.showHelp
+}
+
+func (m *Model) busy() bool {
+	return m.loading || m.loadingMore || m.loadingFeed || m.pendingPlaylist != nil || m.details != nil && m.details.cancel != nil
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		if msg.Width != m.width || msg.Height != m.height {
@@ -610,26 +596,35 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.width = msg.Width
 		m.height = msg.Height
-		if m.width > 20 {
-			w := m.width - 18
-			if w > 70 {
-				w = 70
-			}
-			m.input.Width = w
-		}
+		m.input.Width = max(1, m.width-10-width(m.key("/")))
+		m.clampDetails()
 		m.clampCursor()
 		return m, m.maybeRenderPreviewCmd()
 
 	case spinner.TickMsg:
+		if !m.busy() || !m.ui.Animations {
+			m.spinnerRunning = false
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		return m, cmd
 
 	case playerTickMsg:
+		old, _ := m.selectedVideo()
 		m.reloadLocalTabs()
+		if m.details == nil {
+			m.clampCursor()
+		}
+		if m.playerState.LastError == "" {
+			m.lastPlayerErr = ""
+		}
 		if m.playerState.LastError != "" && m.playerState.LastError != m.lastPlayerErr {
 			m.lastPlayerErr = m.playerState.LastError
-			m.status = m.str.playerErr + m.playerState.LastError
+			m.notify(m.str.playerErr + m.playerState.LastError)
+		}
+		if v, ok := m.selectedVideo(); ok && v.ID != old.ID {
+			return m, tea.Batch(tickPlayerCmd(), m.schedulePreviewCmd())
 		}
 		return m, tickPlayerCmd()
 
@@ -637,6 +632,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.details == msg.panel {
 			msg.panel.cancel = nil
 			msg.panel.data = msg.data
+			m.clampDetails()
 			msg.panel.err = msg.err
 			if msg.err == nil {
 				m.cachedVideo = msg.panel.video.ID
@@ -651,15 +647,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingPlaylist = nil
 		if msg.err != nil {
-			m.status = m.str.playlistErr + msg.err.Error()
+			m.notify(m.str.playlistErr + msg.err.Error())
 			return m, nil
 		}
 		m.playlist = msg.list
 		m.cursors[TabPlaylist], m.offsets[TabPlaylist] = 0, 0
-		if msg.request.seq == m.searchSeq && m.tab == msg.request.tab && m.details == nil && !m.searchMode && !msg.request.enqueue {
+		if msg.request.seq == m.searchSeq && m.canOpenResults(msg.request.tab) && !msg.request.enqueue {
 			m.tab = TabPlaylist
 		}
-		m.status = fmt.Sprintf("%s (%d) · %s", msg.list.Title, len(msg.list.Items), m.str.queueAll)
+		m.notify(fmt.Sprintf("%s (%d) · %s", msg.list.Title, len(msg.list.Items), m.key("A")+" "+m.str.actions["A"]))
 		if msg.request.enqueue {
 			m.enqueuePlaylist()
 		}
@@ -675,7 +671,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loading = false
 		}
 		if msg.err != nil {
-			m.status = m.str.searchErr + msg.err.Error()
+			m.notify(m.str.searchErr + msg.err.Error())
 			return m, nil
 		}
 		if msg.more {
@@ -695,10 +691,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			msg.page.Items = unique
 		} else {
+			m.searched = true
 			m.searchItems = nil
 			m.cursors[TabSearch] = 0
 			m.offsets[TabSearch] = 0
-			m.tab = TabSearch
 		}
 		m.remaining = msg.page
 		m.appendResults(msg.backend)
@@ -710,16 +706,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.loadingFeed = false
 		if msg.err != nil {
-			m.status = m.str.rssErr + msg.err.Error()
+			m.notify(m.str.rssErr + msg.err.Error())
 			return m, nil
 		}
 		m.feedItems = msg.items
 		m.cursors[TabFeed] = 0
 		m.offsets[TabFeed] = 0
 		if len(msg.items) == 0 {
-			m.status = m.str.noSubs
+			m.notify(strings.Replace(m.str.noSubs, " S ", " "+m.key("S")+" ", 1))
+			if len(m.subscriptions) > 0 {
+				m.notify(m.str.noFeed)
+			}
 		} else {
-			m.status = fmt.Sprintf(m.str.feedUpdatedFmt, len(msg.items))
+			m.notify(fmt.Sprintf(m.str.feedUpdatedFmt, len(msg.items)))
 		}
 		return m, m.maybeRenderPreviewCmd()
 
@@ -729,14 +728,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.loading = false
 		if msg.err != nil {
-			m.status = m.str.chanErr + msg.err.Error()
+			m.notify(m.str.chanErr + msg.err.Error())
 			return m, nil
 		}
+		m.searched = true
 		m.searchItems = msg.items
-		m.tab = TabSearch
+		if m.canOpenResults(msg.origin) {
+			m.tab = TabSearch
+		}
 		m.cursors[TabSearch] = 0
 		m.offsets[TabSearch] = 0
-		m.status = fmt.Sprintf(m.str.chanLoadedFmt, msg.channel, len(msg.items))
+		m.notify(fmt.Sprintf(m.str.chanLoadedFmt, msg.channel, len(msg.items)))
 		return m, m.maybeRenderPreviewCmd()
 
 	case previewDebounceMsg:
@@ -777,16 +779,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.downloads[i].Err = msg.err
 				}
 				if msg.status == models.DownloadDone {
-					m.status = m.str.dlDone + filepath.Base(msg.path)
+					m.notify(m.str.dlDone + filepath.Base(msg.path))
 				} else if msg.status == models.DownloadFailed {
-					m.status = m.str.dlErr + msg.err
+					m.notify(m.str.dlErr + msg.err)
 				}
 				break
 			}
 		}
 		return m, waitDownloadCmd(m.ctx, m.dlUpdates)
 
+	case tea.MouseMsg:
+		return m.mouse(msg)
 	case tea.KeyMsg:
+		if m.commands != nil {
+			return m.commandKey(msg)
+		}
+		if m.showHelp {
+			return m.helpKey(msg)
+		}
 		if m.details != nil {
 			return m.handleDetailKey(msg)
 		}
@@ -796,7 +806,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.searchMode {
 			return m.handleSearchKey(msg)
 		}
-		return m.handleNavKey(msg)
+		return m.navigate(m.action(msg.String()))
 	}
 
 	return m, nil
@@ -819,7 +829,7 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.loading = true
 		m.tab = TabSearch
-		m.status = m.str.searching + q
+		m.notify(m.str.searching + q)
 		return m, m.doSearchCmd(q)
 	}
 	var cmd tea.Cmd
@@ -827,13 +837,14 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.showHelp && msg.String() != "?" && msg.String() != "esc" && msg.String() != "q" && msg.String() != "ctrl+c" {
-		m.showHelp = false
-		return m, nil
-	}
-
-	switch msg.String() {
+func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case ":":
+		return m.openCommands()
+	case "p":
+		return m.toggle("preview")
+	case "\\":
+		return m.toggle("sidebar")
 	case "ctrl+c", "q":
 		return m, tea.Quit
 	case "?":
@@ -843,7 +854,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.showHelp && m.pendingPlaylist != nil {
 			m.pendingPlaylist.cancel()
 			m.pendingPlaylist = nil
-			m.status = ""
+			m.notify("")
 		}
 		m.showHelp = false
 		return m, nil
@@ -903,7 +914,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Actions on selected video
 	case "i", "C":
-		return m, m.openDetails(msg.String() == "C")
+		return m, m.openDetails(key == "C")
 	case "A":
 		if m.tab == TabPlaylist {
 			if m.pendingPlaylist != nil {
@@ -918,7 +929,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.tab == TabSubscriptions && m.currentLen() > 0 {
 			sub := m.subscriptions[m.cursors[m.tab]]
 			m.loading = true
-			m.status = m.str.loadingChan + sub.ChannelName
+			m.notify(m.str.loadingChan + sub.ChannelName)
 			return m, m.doFetchChannelCmd(sub.ChannelID, sub.ChannelName)
 		}
 		v, ok := m.selectedVideo()
@@ -929,13 +940,13 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openPlaylist(v.URL, false)
 		}
 		if err := m.ctrl.Play(v, m.audioOnly, true); err != nil {
-			m.status = m.str.mpvErr + err.Error()
+			m.notify(m.str.mpvErr + err.Error())
 		} else {
 			mode := qualityLabel(m.cfg.Quality)
 			if m.audioOnly {
-				mode = "AUDIO"
+				mode = m.str.audio
 			}
-			m.status = fmt.Sprintf("▶ [%s] %s", mode, truncate(v.Title, 48))
+			m.notify(fmt.Sprintf("▶ [%s] %s", mode, truncate(v.Title, 48)))
 			m.reloadLocalTabs()
 		}
 	case "a":
@@ -947,27 +958,32 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.openPlaylist(v.URL, true)
 		}
 		if err := m.ctrl.Enqueue(v, m.audioOnly); err != nil {
-			m.status = m.str.queueErr + err.Error()
+			m.notify(m.str.queueErr + err.Error())
 		} else {
 			m.reloadLocalTabs()
-			m.status = m.str.queued + truncate(v.Title, 45)
+			m.notify(m.str.queued + truncate(v.Title, 45))
 		}
 	case "x":
 		if m.tab == TabSubscriptions && m.currentLen() > 0 {
 			sub := m.subscriptions[m.cursors[m.tab]]
 			if err := m.store.RemoveSubscription(sub.ChannelID); err != nil {
-				m.status = m.str.subErr + err.Error()
+				m.notify(m.str.subErr + err.Error())
 				return m, nil
 			}
 			m.invalidateFeed()
-			m.status = m.str.subRemoved + sub.ChannelName
+			m.notify(m.str.subRemoved + sub.ChannelName)
 			m.reloadSubscriptions()
 		}
 		if m.tab == TabQueue && m.currentLen() > 0 {
-			m.ctrl.RemoveFromQueue(m.cursors[TabQueue])
+			removed := m.ctrl.RemoveFromQueueIfUnchanged(m.cursors[TabQueue], m.queueItems)
 			m.reloadLocalTabs()
 			m.clampCursor()
-			m.status = m.str.queueRemoved
+			if removed {
+				m.notify(m.str.queueRemoved)
+			} else {
+				m.notify(m.str.queueChanged)
+			}
+			return m, m.schedulePreviewCmd()
 		}
 	case "b":
 		v, ok := m.selectedVideo()
@@ -975,44 +991,48 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if v.IsPlaylist {
-			m.status = m.str.playlistHint
+			m.notify(m.key("enter") + " " + m.str.open + " · " + m.key("A") + " " + m.str.actions["A"])
 			return m, nil
 		}
 		added, err := m.store.ToggleBookmark(v)
 		if err != nil {
-			m.status = m.str.bookmarkErr + err.Error()
+			m.notify(m.str.bookmarkErr + err.Error())
 		} else if added {
-			m.status = m.str.bookmarkAdded + truncate(v.Title, 42)
+			m.notify(m.str.bookmarkAdded + truncate(v.Title, 42))
 		} else {
-			m.status = m.str.bookmarkRemoved + truncate(v.Title, 42)
+			m.notify(m.str.bookmarkRemoved + truncate(v.Title, 42))
 		}
 		m.reloadLocalTabs()
 		m.clampCursor()
+		return m, m.schedulePreviewCmd()
 	case "S":
 		v, ok := m.selectedVideo()
 		if !ok || v.ChannelID == "" {
-			m.status = m.str.noChannelID
+			m.notify(m.str.noChannelID)
 			return m, nil
 		}
 		subbed, err := m.store.ToggleSubscription(v.ChannelID, v.Channel)
+		if err == nil {
+			m.reloadSubscriptions()
+		}
 		if err == nil && m.tab != TabFeed {
 			m.invalidateFeed()
 		}
 		if err != nil {
-			m.status = m.str.subErr + err.Error()
+			m.notify(m.str.subErr + err.Error())
 		} else if subbed {
-			m.status = m.str.subAdded + v.Channel
+			m.notify(m.str.subAdded + v.Channel)
 		} else {
-			m.status = m.str.subRemoved + v.Channel
+			m.notify(m.str.subRemoved + v.Channel)
 		}
 	case "c":
 		v, ok := m.selectedVideo()
 		if !ok || v.ChannelID == "" {
-			m.status = m.str.noChannelID
+			m.notify(m.str.noChannelID)
 			return m, nil
 		}
 		m.loading = true
-		m.status = m.str.loadingChan + v.Channel
+		m.notify(m.str.loadingChan + v.Channel)
 		return m, m.doFetchChannelCmd(v.ChannelID, v.Channel)
 	case "d":
 		v, ok := m.selectedVideo()
@@ -1020,7 +1040,7 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if v.IsPlaylist {
-			m.status = m.str.playlistHint
+			m.notify(m.key("enter") + " " + m.str.open + " · " + m.key("A") + " " + m.str.actions["A"])
 			return m, nil
 		}
 		m.startDownload(v)
@@ -1029,13 +1049,13 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "m":
 		m.audioOnly = !m.audioOnly
 		if m.audioOnly {
-			m.status = m.str.modeAudio
+			m.notify(m.str.modeAudio)
 		} else {
-			m.status = fmt.Sprintf(m.str.modeVideoFmt, qualityLabel(m.cfg.Quality))
+			m.notify(fmt.Sprintf(m.str.modeVideoFmt, qualityLabel(m.cfg.Quality)))
 		}
 	case "f":
 		m.filterIdx = (m.filterIdx + 1) % len(searchFilters)
-		m.status = m.str.filterSet + searchFilters[m.filterIdx]
+		m.notify(m.str.filterSet + m.str.filters[m.filterIdx])
 		if q := strings.TrimSpace(m.input.Value()); q != "" && m.tab == TabSearch {
 			m.loading = true
 			return m, m.doSearchCmd(q)
@@ -1043,19 +1063,20 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "H":
 		m.hideShorts = !m.hideShorts
 		if m.hideShorts {
-			m.status = m.str.shortsHidden
+			m.notify(m.str.shortsHidden)
 		} else {
-			m.status = m.str.shortsShown
+			m.notify(m.str.shortsShown)
 		}
 	case "r":
 		if m.tab == TabFeed && m.loadingFeed {
 			return m, nil
 		}
 		if m.tab == TabFeed {
-			m.status = m.str.refreshingRSS
+			m.notify(m.str.refreshingRSS)
 			return m, m.doFetchFeedCmd()
 		}
-		m.status = m.str.refreshed
+		m.notify(m.str.refreshed)
+		m.libraryVersion = storage.LibraryVersion{}
 		m.reloadLocalTabs()
 		m.reloadSubscriptions()
 
@@ -1063,22 +1084,22 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "Q":
 		quality := nextQuality(m.cfg.Quality)
 		if err := m.ctrl.SetQuality(quality); err != nil {
-			m.status = m.playerError(err)
+			m.notify(m.playerError(err))
 		} else {
 			m.cfg.Quality = quality
 			if m.prov != nil {
 				m.prov.SetQuality(quality)
 			}
-			m.status = m.str.quality + " " + qualityLabel(quality)
+			m.notify(m.str.quality + " " + qualityLabel(quality))
 		}
 	case "T":
 		list, err := m.ctrl.Tracks()
 		if err != nil {
-			m.status = m.playerError(err)
+			m.notify(m.playerError(err))
 		} else {
 			m.tracks = newTrackMenu(list)
 		}
-	case " ":
+	case "space":
 		_ = m.ctrl.TogglePause()
 		m.playerState = m.ctrl.State()
 	case "[":
@@ -1091,14 +1112,16 @@ func (m *Model) handleNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		_ = m.ctrl.AdjustVolume(5)
 	case "n":
 		if err := m.ctrl.Next(); err != nil {
-			m.status = m.str.nextErr + err.Error()
+			m.notify(m.str.nextErr + err.Error())
 		} else {
 			m.reloadLocalTabs()
+			m.clampCursor()
+			return m, m.schedulePreviewCmd()
 		}
 	case "s":
 		m.ctrl.Stop()
 		m.playerState = m.ctrl.State()
-		m.status = m.str.stopped
+		m.notify(m.str.stopped)
 	}
 
 	return m, nil
@@ -1110,11 +1133,13 @@ func (m *Model) UsedKitty() bool {
 
 func (m *Model) switchTab(t Tab) (tea.Model, tea.Cmd) {
 	m.tab = t
-	m.reloadSubscriptions()
+	if t == TabSubscriptions {
+		m.reloadSubscriptions()
+	}
 	m.reloadLocalTabs()
 	m.clampCursor()
 	if t == TabFeed && len(m.feedItems) == 0 && !m.loadingFeed {
-		m.status = m.str.loadingRSS
+		m.notify(m.str.loadingRSS)
 		return m, m.doFetchFeedCmd()
 	}
 	return m, m.maybeRenderPreviewCmd()

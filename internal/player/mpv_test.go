@@ -135,12 +135,22 @@ func TestPersistentIPCLifecycle(t *testing.T) {
 		t.Fatalf("unexpected state after events: %+v", st)
 	}
 
-	// Verify both resume seek (42.5) and SponsorBlock seek (130) were emitted.
+	if err := ctrl.SeekTimeline(st.PlaybackID-1, 190); err != ErrNoPlayback {
+		t.Fatalf("stale click: %v", err)
+	}
+	if err := ctrl.SeekTimeline(st.PlaybackID, 210); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify resume, SponsorBlock and timeline seeks.
 	mu.Lock()
-	var sawResume, sawSponsor bool
+	var sawResume, sawSponsor, sawClick bool
 	for _, cmd := range commands {
 		if len(cmd) >= 3 && cmd[0] == "seek" && (cmd[2] == "absolute" || cmd[2] == "absolute+exact") {
 			if pos, ok := cmd[1].(float64); ok {
+				if pos == 210 {
+					sawClick = true
+				}
 				if pos == 42.5 {
 					sawResume = true
 				}
@@ -152,6 +162,9 @@ func TestPersistentIPCLifecycle(t *testing.T) {
 	}
 	mu.Unlock()
 
+	if !sawClick {
+		t.Fatal("missing absolute timeline seek")
+	}
 	if !sawResume {
 		t.Fatalf("expected resume seek to 42.5 on file-loaded")
 	}
@@ -187,5 +200,42 @@ func TestEnqueueMany(t *testing.T) {
 	queue := c.Queue()
 	if c.State().QueueLen != 4 || len(queue) != 4 || queue[0].ID != "existing" || queue[1].ID != "a" || queue[2].ID != "b" || queue[3].ID != "a" {
 		t.Fatal(queue)
+	}
+}
+
+func TestRemoveFromQueueAfterAdvance(t *testing.T) {
+	c := NewController(config.Default(), nil)
+	defer c.Close()
+	c.queue = []models.VideoItem{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	displayed := c.Queue()
+	c.RemoveFromQueue(0)
+	if c.RemoveFromQueueIfUnchanged(1, displayed) {
+		t.Fatal("removed a different item from a stale screen")
+	}
+	current := c.Queue()
+	if len(current) != 2 || current[1].ID != "c" {
+		t.Fatal(current)
+	}
+	if !c.RemoveFromQueueIfUnchanged(1, current) || c.State().QueueLen != 1 {
+		t.Fatal("valid removal failed")
+	}
+}
+
+func TestSnapshotQueueIsolation(t *testing.T) {
+	c := NewController(config.Default(), nil)
+	defer c.Close()
+	c.queue = []models.VideoItem{{ID: "first"}}
+	state, first := c.Snapshot(nil)
+	if state.QueueLen != 1 || len(first) != 1 {
+		t.Fatal(state, first)
+	}
+	_, unchanged := c.Snapshot(first)
+	if &unchanged[0] != &first[0] {
+		t.Fatal("unchanged queue was copied")
+	}
+	c.queue[0].ID = "replacement"
+	_, changed := c.Snapshot(first)
+	if first[0].ID != "first" || changed[0].ID != "replacement" {
+		t.Fatal("queue snapshot shared mutable storage or missed a replacement")
 	}
 }

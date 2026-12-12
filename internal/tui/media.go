@@ -8,7 +8,7 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Arerii7/ytc/internal/models"
 	"github.com/Arerii7/ytc/internal/provider"
@@ -31,6 +31,10 @@ type playlistMsg struct {
 func (m *Model) openPlaylist(url string, enqueue bool) tea.Cmd {
 	if pending := m.pendingPlaylist; pending != nil {
 		if pending.url == url {
+			if !enqueue {
+				pending.seq = m.searchSeq
+				pending.tab = m.tab
+			}
 			pending.enqueue = pending.enqueue || enqueue
 			return nil
 		}
@@ -39,7 +43,7 @@ func (m *Model) openPlaylist(url string, enqueue bool) tea.Cmd {
 	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
 	req := &playlistRequest{url: url, tab: m.tab, seq: m.searchSeq, enqueue: enqueue, cancel: cancel}
 	m.pendingPlaylist = req
-	m.status = m.str.openingPlaylist
+	m.notify(m.str.openingPlaylist)
 	prov := m.prov
 	return func() tea.Msg {
 		defer cancel()
@@ -53,11 +57,11 @@ func (m *Model) enqueuePlaylist() {
 		return
 	}
 	if err := m.ctrl.EnqueueMany(m.playlist.Items, m.audioOnly); err != nil {
-		m.status = m.str.queueErr + err.Error()
+		m.notify(m.str.queueErr + err.Error())
 		return
 	}
 	m.reloadLocalTabs()
-	m.status = fmt.Sprintf("%s%s (%d)", m.str.queued, m.playlist.Title, len(m.playlist.Items))
+	m.notify(fmt.Sprintf("%s%s (%d)", m.str.queued, m.playlist.Title, len(m.playlist.Items)))
 }
 
 type detailPanel struct {
@@ -67,6 +71,8 @@ type detailPanel struct {
 	chapter, scroll int
 	cancel          context.CancelFunc
 	err             error
+	wrapped         []string
+	wrapWidth       int
 }
 
 type detailsMsg struct {
@@ -84,6 +90,7 @@ func (m *Model) openDetails(chapters bool) tea.Cmd {
 	m.details = panel
 	if video.ID == m.cachedVideo && video.ID != "" {
 		panel.data = m.cachedDetails
+		m.clampDetails()
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, 40*time.Second)
@@ -96,21 +103,26 @@ func (m *Model) openDetails(chapters bool) tea.Cmd {
 	}
 }
 
-func (m *Model) detailWidth() int {
-	if m.width < 80 {
-		return max(1, m.width-4)
+func (m *Model) clampDetails() {
+	if p := m.details; p != nil {
+		p.wrapped = nil
+		p.wrapWidth = m.detailWidth()
+		p.wrapped = p.lines(p.wrapWidth)
+		p.scroll = min(p.scroll, max(0, len(p.wrapped)-m.detailRows()))
 	}
-	return m.width - m.leftPaneWidth() - 6
 }
 
 func (p *detailPanel) lines(width int) []string {
+	if p.wrapped != nil && p.wrapWidth == width {
+		return p.wrapped
+	}
 	clean := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' {
 			return ' '
 		}
 		return r
 	}, p.data.Description)
-	return strings.Split(runewidth.Wrap(clean, width), "\n")
+	return strings.Split(ansi.Wrap(clean, max(1, width), ""), "\n")
 }
 
 func (m *Model) handleDetailKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -121,7 +133,7 @@ func (m *Model) handleDetailKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		index = &p.chapter
 		last = max(0, len(p.data.Chapters)-1)
 	} else {
-		last = max(0, len(p.lines(m.detailWidth()))-m.visibleRows()+1)
+		last = max(0, len(p.lines(m.detailWidth()))-m.detailRows())
 	}
 	switch key.String() {
 	case "ctrl+c", "esc", "q", "left":
@@ -129,6 +141,7 @@ func (m *Model) handleDetailKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			p.cancel()
 		}
 		m.details = nil
+		m.clampCursor()
 		if key.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
@@ -143,9 +156,9 @@ func (m *Model) handleDetailKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		*index = max(*index-1, 0)
 	case "pgdown":
-		*index = min(*index+m.visibleRows()-1, last)
+		*index = min(*index+max(1, m.detailRows()-1), last)
 	case "pgup":
-		*index = max(*index-m.visibleRows()+1, 0)
+		*index = max(*index-max(1, m.detailRows()-1), 0)
 	case "g":
 		*index = 0
 	case "G":
@@ -154,9 +167,9 @@ func (m *Model) handleDetailKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if p.chapters && len(p.data.Chapters) > 0 {
 			ch := p.data.Chapters[p.chapter]
 			if err := m.ctrl.PlayChapter(p.video, m.audioOnly, ch.Start); err != nil {
-				m.status = m.str.mpvErr + err.Error()
+				m.notify(m.str.mpvErr + err.Error())
 			} else {
-				m.status = "▶ " + provider.FormatDuration(int64(ch.Start)) + " " + ch.Title
+				m.notify("▶ " + provider.FormatDuration(int64(ch.Start)) + " " + ch.Title)
 				m.playerState = m.ctrl.State()
 			}
 		}
@@ -170,13 +183,13 @@ func (m *Model) renderDetails(w, h int) string {
 	if p.chapters {
 		title = fmt.Sprintf("%s (%d)", m.str.chapters, len(p.data.Chapters))
 	}
-	lines := []string{styleAccent.Render(truncate(p.video.Title, w)), truncate(title, w), styleDim.Render(truncate(m.str.detailHint, w))}
+	lines := []string{m.paint("accent", truncate(p.video.Title, w)), truncate(title, w), m.paint("muted", truncate(m.str.detailHint, w))}
 	n := max(1, h-len(lines))
 	switch {
 	case p.cancel != nil:
 		lines = append(lines, m.spinner.View()+" "+m.str.fetchDetails)
 	case p.err != nil:
-		lines = append(lines, wrapText(p.err.Error(), w))
+		lines = append(lines, truncate(p.err.Error(), w))
 	case p.chapters && len(p.data.Chapters) == 0:
 		lines = append(lines, m.str.noChapters)
 	case p.chapters:
@@ -185,7 +198,7 @@ func (m *Model) renderDetails(w, h int) string {
 			ch := p.data.Chapters[i]
 			line := truncate(provider.FormatDuration(int64(ch.Start))+" "+ch.Title, w-2)
 			if i == p.chapter {
-				line = styleSelected.Render("› " + line)
+				line = m.paint("selected", "› "+line)
 			} else {
 				line = "  " + line
 			}

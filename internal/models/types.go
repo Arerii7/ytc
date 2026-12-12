@@ -76,16 +76,17 @@ type DownloadTask struct {
 }
 
 type PlayerState struct {
-	Active    bool
-	Paused    bool
-	Position  float64
-	Duration  float64
-	Title     string
-	VideoID   string
-	AudioOnly bool
-	Volume    float64
-	QueueLen  int
-	LastError string
+	PlaybackID uint64 // Distinguishes successive plays of the same video.
+	Active     bool
+	Paused     bool
+	Position   float64
+	Duration   float64
+	Title      string
+	VideoID    string
+	AudioOnly  bool
+	Volume     float64
+	QueueLen   int
+	LastError  string
 }
 
 type PreviewResult struct {

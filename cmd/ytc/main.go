@@ -18,9 +18,10 @@ import (
 	"github.com/Arerii7/ytc/internal/provider"
 	"github.com/Arerii7/ytc/internal/storage"
 	"github.com/Arerii7/ytc/internal/tui"
+	"github.com/BurntSushi/toml"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() { os.Exit(run()) }
 
@@ -56,15 +57,45 @@ func run() int {
 	flag.BoolVar(&flagVersion, "version", false, "print version and config/data paths")
 	flag.StringVar(&flagImport, "import", "", "import subscriptions from YouTube Takeout CSV or OPML")
 	flag.StringVar(&flagSubscribe, "subscribe", "", "subscribe to a YouTube channel URL, ID or @handle")
+	path := flag.String("config", "", "path to config.toml")
+	theme := flag.String("theme", "", "override UI theme")
+	layout := flag.String("layout", "", "override UI layout")
+	themes := flag.Bool("list-themes", false, "list built-in and local themes")
+	layouts := flag.Bool("list-layouts", false, "list built-in and local layouts")
+	check := flag.Bool("check-config", false, "validate configuration and selected presets")
+	defaults := flag.Bool("print-default-config", false, "print default configuration")
 	flag.Parse()
+	if *defaults {
+		c := config.Default()
+		c.UI = map[string]any{"theme": "ytc", "layout": "native"}
+		if err := toml.NewEncoder(os.Stdout).Encode(c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	create := *path == ""
+	if create {
+		*path = config.ConfigPath()
+	}
+	if *themes || *layouts {
+		c := config.Config{Path: *path}
+		if *themes {
+			fmt.Println(strings.Join(c.Names("themes"), "\n"))
+		}
+		if *layouts {
+			fmt.Println(strings.Join(c.Names("layouts"), "\n"))
+		}
+		return 0
+	}
 
 	if flagVersion {
-		fmt.Printf("ytc %s\nconfig: %s\ndata:   %s\ncache:  %s\n", version, config.ConfigPath(), config.DataDir(), config.CacheDir())
+		fmt.Printf("ytc %s\nconfig: %s\ndata:   %s\ncache:  %s\n", version, *path, config.DataDir(), config.CacheDir())
 		return 0
 	}
 
 	if flagDoctor {
-		cfg, _ := config.Load()
+		cfg, _ := config.LoadFile(*path, create && !*check)
 		if flagPreview != "" {
 			cfg.PreviewProtocol = flagPreview
 		}
@@ -77,12 +108,30 @@ func run() int {
 		return 0
 	}
 
-	cfg, err := config.Load()
+	cfg, err := config.LoadFile(*path, create && !*check)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Config load error:", err)
 		return 1
 	}
 
+	if *check {
+		if err := config.CheckFile(*path); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	settings, err := cfg.Resolve(*theme, *layout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "UI:", err)
+		if *check || *theme != "" || *layout != "" {
+			return 1
+		}
+		settings = config.Builtin()
+	}
+	if *check {
+		fmt.Println("OK", *path)
+		return 0
+	}
 	if flagAudio {
 		cfg.AudioOnly = true
 	}
@@ -176,12 +225,16 @@ func run() int {
 		initTab = tui.TabFeed
 	}
 	model := tui.NewModel(cfg, store, prov, ctrl, tui.Options{
-		InitialQuery: query,
-		InitialTab:   initTab,
+		InitialQuery: query, Settings: &settings, Theme: *theme, Layout: *layout,
+		InitialTab: initTab,
 	})
 
 	defer model.Close()
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	if settings.Mouse {
+		opts = append(opts, tea.WithMouseCellMotion())
+	}
+	p := tea.NewProgram(model, opts...)
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "TUI error:", err)
 		return 1

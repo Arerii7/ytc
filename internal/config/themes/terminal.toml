@@ -1,0 +1,12 @@
+[palette]
+background = "0"
+foreground = "7"
+muted = "8"
+accent = "6"
+secondary = "4"
+border = "8"
+selection_bg = "4"
+selection_fg = "15"
+success = "2"
+warning = "3"
+error = "1"

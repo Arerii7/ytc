@@ -1,0 +1,12 @@
+[palette]
+background = "#282828"
+foreground = "#EBDBB2"
+muted = "#A89984"
+accent = "#FABD2F"
+secondary = "#83A598"
+border = "#665C54"
+selection_bg = "#504945"
+selection_fg = "#FBF1C7"
+success = "#B8BB26"
+warning = "#FE8019"
+error = "#FB4934"

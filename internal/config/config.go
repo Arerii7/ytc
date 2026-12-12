@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,9 @@ import (
 )
 
 type Config struct {
+	UI   map[string]any `toml:"ui,omitempty"`
+	Path string         `toml:"-"`
+
 	Language           string   `toml:"language"`
 	Quality            string   `toml:"quality"`
 	AudioOnly          bool     `toml:"audio_only"`
@@ -72,11 +76,15 @@ func ConfigPath() string {
 }
 
 func Load() (Config, error) {
+	return LoadFile(ConfigPath(), true)
+}
+
+func LoadFile(path string, create bool) (Config, error) {
 	cfg := Default()
-	path := ConfigPath()
+	cfg.Path = path
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if create && os.IsNotExist(err) {
 			_ = Save(cfg)
 			return cfg, nil
 		}
@@ -123,13 +131,33 @@ func ResolveLanguage(lang string) string {
 }
 
 func Save(cfg Config) error {
-	if err := os.MkdirAll(ConfigDir(), 0o755); err != nil {
+	path := cfg.Path
+	if path == "" {
+		path = ConfigPath()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(ConfigPath())
+	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	return toml.NewEncoder(f).Encode(cfg)
+}
+
+// CheckFile also flags misspelled top-level keys without breaking normal startup
+// for configs written by a different version.
+func CheckFile(path string) error {
+	var c Config
+	md, err := toml.DecodeFile(path, &c)
+	if err != nil {
+		return err
+	}
+	for _, k := range md.Undecoded() {
+		if len(k) > 0 && k[0] != "ui" {
+			return fmt.Errorf("unknown option %s", k)
+		}
+	}
+	return nil
 }

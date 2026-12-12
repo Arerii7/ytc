@@ -1,0 +1,5 @@
+[navigation]
+position = "sidebar"
+show_queue = true
+[player]
+progress_style = "blocks"

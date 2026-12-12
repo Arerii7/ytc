@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
 	"github.com/Arerii7/ytc/internal/config"
@@ -80,8 +81,8 @@ func TestCyrillicAndEmojiColumnAlignment(t *testing.T) {
 	}
 
 	const rowWidth = 70
-	rowEN := m.formatRow(0, rowWidth)
-	rowRU := m.formatRow(1, rowWidth)
+	rowEN := ansi.Strip(m.row(0, rowWidth, 1)[0])
+	rowRU := ansi.Strip(m.row(1, rowWidth, 1)[0])
 
 	wEN := runewidth.StringWidth(rowEN)
 	wRU := runewidth.StringWidth(rowRU)
@@ -174,7 +175,7 @@ func TestSearchPagination(t *testing.T) {
 func TestIgnoreStaleSearchPage(t *testing.T) {
 	m := NewModel(config.Default(), nil, nil, nil, Options{})
 	m.remaining.Continuation = "old"
-	m.loadMoreCmd()
+	m.loadMore(false)
 	stale := searchDoneMsg{seq: m.searchSeq, more: true, page: models.SearchPage{
 		Items: []models.VideoItem{{ID: "stale"}}, Continuation: "wrong",
 	}}

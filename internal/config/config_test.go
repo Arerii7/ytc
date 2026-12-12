@@ -52,3 +52,65 @@ func TestResolveLanguage(t *testing.T) {
 		t.Fatalf("expected auto->en, got %s", got)
 	}
 }
+
+func TestPresets(t *testing.T) {
+	c := Default()
+	c.Path = filepath.Join(t.TempDir(), "config.toml")
+	for _, name := range c.Names("themes") {
+		for _, layout := range c.Names("layouts") {
+			s, err := c.Resolve(name, layout)
+			if err != nil || len(s.Keys) == 0 || s.Layout != layout || s.Theme != name {
+				t.Fatal(name, layout, err)
+			}
+		}
+	}
+	if err := os.WriteFile(c.Path, []byte("[ui]\nlayout='dashboard'\n[ui.list]\nstyle='table'\nshow_channel=false"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadFile(c.Path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Resolve("", "")
+	if err != nil || s.List.ShowChannel || s.List.Style != "table" || s.Navigation.Position != "sidebar" {
+		t.Fatal(s, err)
+	}
+}
+
+func TestCustomUI(t *testing.T) {
+	dir := t.TempDir()
+	c := Default()
+	c.Path = filepath.Join(dir, "config.toml")
+	write := func(name, content string) {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("themes/custom.toml", "inherits='nord'\n[palette]\naccent='#123456'")
+	write("layouts/custom.toml", "[list]\nstyle='cards'")
+	settings, err := c.Resolve("custom", "custom")
+	if err != nil || settings.Colors["progress_filled"] != "#123456" || settings.List.Style != "cards" {
+		t.Fatal(settings, err)
+	}
+	for _, item := range []struct{ name, content string }{
+		{"themes/custom.toml", "inherits='custom'"},
+		{"themes/custom.toml", "inherits='nord'\n[palette]\naccent='red'"},
+		{"layouts/custom.toml", "[preview]\nmax_width=100"},
+		{"layouts/custom.toml", "[list]\nunknown=true"},
+		{"keymap.toml", "[video]\nbookmark=['j']"},
+		{"keymap.toml", "[video]\nbookmark=['ctrl+c']"},
+	} {
+		write(item.name, item.content)
+		if _, err := c.Resolve("custom", "custom"); err == nil {
+			t.Errorf("accepted %v", item)
+		}
+		write(item.name, map[string]string{"themes/custom.toml": "inherits='nord'", "layouts/custom.toml": "", "keymap.toml": ""}[item.name])
+	}
+	if _, err := c.Resolve("../config", "native"); err == nil {
+		t.Fatal("invalid preset name")
+	}
+}

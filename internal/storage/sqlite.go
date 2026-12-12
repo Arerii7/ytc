@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -12,7 +13,24 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db                              *sql.DB
+	historyVersion, bookmarkVersion atomic.Uint64
+}
+
+// LibraryVersion tracks successful local writes separately. SQLite data_version
+// reports commits from other connections, so compare it on this store's single
+// connection only (see SetMaxOpenConns in Open).
+type LibraryVersion struct {
+	History, Bookmarks uint64
+	External           int64
+}
+
+func (s *Store) LibraryVersion() (LibraryVersion, error) {
+	var v LibraryVersion
+	err := s.db.QueryRow("PRAGMA data_version").Scan(&v.External)
+	v.History = s.historyVersion.Load()
+	v.Bookmarks = s.bookmarkVersion.Load()
+	return v, err
 }
 
 func Open(dbPath string) (*Store, error) {
@@ -95,6 +113,9 @@ func (s *Store) RecordWatch(v models.VideoItem, positionSec float64) error {
 		watched_at=excluded.watched_at;
 	`
 	_, err := s.db.Exec(q, v.ID, v.Title, v.Channel, v.ChannelID, v.Duration, v.DurationSec, v.Thumbnail, v.URL, positionSec, time.Now().Unix())
+	if err == nil {
+		s.historyVersion.Add(1)
+	}
 	return err
 }
 
@@ -103,6 +124,9 @@ func (s *Store) UpdatePosition(videoID string, positionSec float64) error {
 		return nil
 	}
 	_, err := s.db.Exec(`UPDATE history SET position_sec = ?, watched_at = ? WHERE video_id = ?`, positionSec, time.Now().Unix(), videoID)
+	if err == nil {
+		s.historyVersion.Add(1)
+	}
 	return err
 }
 
@@ -215,15 +239,23 @@ func (s *Store) ToggleBookmark(v models.VideoItem) (bool, error) {
 		return false, nil
 	}
 	var count int
-	_ = s.db.QueryRow(`SELECT COUNT(1) FROM bookmarks WHERE video_id = ?`, v.ID).Scan(&count)
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM bookmarks WHERE video_id = ?`, v.ID).Scan(&count); err != nil {
+		return false, err
+	}
 	if count > 0 {
 		_, err := s.db.Exec(`DELETE FROM bookmarks WHERE video_id = ?`, v.ID)
+		if err == nil {
+			s.bookmarkVersion.Add(1)
+		}
 		return false, err
 	}
 	_, err := s.db.Exec(`
 		INSERT INTO bookmarks (video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url, added_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.ID, v.Title, v.Channel, v.ChannelID, v.Duration, v.DurationSec, v.Thumbnail, v.URL, time.Now().Unix())
+	if err == nil {
+		s.bookmarkVersion.Add(1)
+	}
 	return true, err
 }
 

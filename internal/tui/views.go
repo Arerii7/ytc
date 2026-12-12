@@ -4,24 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/mattn/go-runewidth"
-
-	"github.com/Arerii7/ytc/internal/models"
-	"github.com/Arerii7/ytc/internal/provider"
-)
-
-var (
-	styleTabActive   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("203")).Padding(0, 1)
-	styleTabInactive = lipgloss.NewStyle().Foreground(lipgloss.Color("248")).Padding(0, 1)
-	styleBorder      = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("239"))
-	styleSelected    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("229")).Background(lipgloss.Color("237"))
-	styleDim         = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	styleAccent      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
-	styleBadgeAudio  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("78")).Padding(0, 1)
-	styleBadgeVideo  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("39")).Padding(0, 1)
-	stylePlayerBar   = lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Background(lipgloss.Color("235")).Padding(0, 1)
-	styleStatus      = lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
+	"github.com/charmbracelet/x/ansi"
 )
 
 func (m *Model) View() string {
@@ -31,360 +14,295 @@ func (m *Model) View() string {
 	if m.tracks != nil {
 		return m.renderTrackMenu()
 	}
+	if m.commands != nil {
+		return m.renderCommands()
+	}
 	if m.showHelp {
 		return m.renderHelp()
 	}
-
-	header := m.renderHeader()
-	body := m.renderBody()
-	footer := m.renderFooter()
-
-	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+	l := m.geometry()
+	out := make([]string, m.height)
+	if l.header > 0 {
+		out[0] = m.navigation(l)
+	}
+	if l.header > 1 {
+		out[1] = m.searchLine()
+	}
+	side := m.sidebar(l)
+	list := m.listPanel(l)
+	info := m.inspector(l)
+	if l.info.x < l.list.x {
+		list, info = info, list
+	}
+	for i := 0; i < m.height-l.header-l.footer; i++ {
+		var sidebar, left, right string
+		if i < len(side) {
+			sidebar = side[i]
+		}
+		if i < len(list) {
+			left = list[i]
+		}
+		if i < len(info) {
+			right = info[i]
+		}
+		out[l.header+i] = sidebar + left + right
+	}
+	copy(out[m.height-l.footer:], m.footer(l))
+	return m.screen(out)
 }
 
-func (m *Model) renderHeader() string {
-	var tabs []string
-	for i, name := range m.str.tabs {
-		if Tab(i) == m.tab {
-			tabs = append(tabs, styleTabActive.Render(name))
-		} else {
-			tabs = append(tabs, styleTabInactive.Render(name))
+func (m *Model) tabName(t Tab, short bool) string {
+	name := m.str.tabs[t]
+	if short {
+		name = m.str.shortTabs[t]
+	}
+	if m.ui.Navigation.ShowNumbers {
+		name = fmt.Sprintf("%d %s", t+1, name)
+	}
+	return name
+}
+
+func (m *Model) count(t Tab) int {
+	return [tabCount]int{len(m.searchItems), len(m.feedItems), len(m.histEntries), len(m.bookmarks), len(m.queueItems), len(m.downloads), len(m.subscriptions), len(m.playlist.Items)}[t]
+}
+
+type tabArea struct {
+	rect
+	tab   Tab
+	label string
+}
+
+func (m *Model) tabAreas(l layout) []tabArea {
+	n := m.ui.Navigation
+	if l.side.w > 0 {
+		areas := []tabArea{}
+		for t := Tab(0); t < tabCount; t++ {
+			w := l.side.w - 2*l.border
+			name := " " + m.tabName(t, false)
+			if t == m.tab {
+				name = m.glyph("▸", ">") + m.tabName(t, false)
+			}
+			if n.ShowCounts {
+				name = apart(name, fmt.Sprint(m.count(t))+" ", w)
+			}
+			areas = append(areas, tabArea{rect{l.border, l.side.y + l.border + int(t), w, 1}, t, fit(name, w)})
+		}
+		return areas
+	}
+	start := 0
+	if n.Compact == "always" {
+		start = 2
+	}
+	for mode := start; mode < 5; mode++ {
+		x := 0
+		if n.ShowLogo && mode < 4 {
+			x = 6
+		}
+		var areas []tabArea
+		for t := Tab(0); t < tabCount; t++ {
+			if mode == 4 && m.tab != t {
+				continue
+			}
+			label := m.tabName(t, mode >= 2 && n.Compact != "never")
+			if n.ShowCounts && mode == 0 && m.count(t) > 0 {
+				label += fmt.Sprintf(" %d", m.count(t))
+			}
+			if t == m.tab {
+				label = "[" + label + "]"
+			} else if mode < 3 {
+				label = " " + label + " "
+
+			}
+			w := width(label)
+			areas = append(areas, tabArea{rect{x, 0, w, 1}, t, label})
+			x += w + 1
+		}
+		if x-1 <= m.width || mode == 4 {
+			return areas
 		}
 	}
+	return nil
+}
 
-	modeBadge := styleBadgeVideo.Render(qualityLabel(m.cfg.Quality))
-	if m.audioOnly {
-		modeBadge = styleBadgeAudio.Render("AUDIO")
+func (m *Model) navigation(l layout) string {
+	line := ""
+	if l.side.w > 0 {
+		line = " " + m.hint(":") + "   " + m.hint("?")
+	} else {
+		for _, a := range m.tabAreas(l) {
+			if a.x == 6 && line == "" {
+				line = m.paint("accent", " ytc")
+			}
+			role := "muted"
+			if a.tab == m.tab {
+				role = "active"
+			}
+			line += spaces(a.x-width(line)) + m.paint(role, a.label)
+		}
 	}
+	mode := qualityLabel(m.cfg.Quality)
+	if m.audioOnly {
+		mode = m.str.audio
+	}
+	if width(line)+width(mode)+3 <= m.width {
+		line = apart(line, m.paint("secondary", mode+" "), m.width)
+	}
+	return fit(line, m.width)
+}
 
-	topRow := lipgloss.JoinHorizontal(lipgloss.Center, strings.Join(tabs, " "), "  ", modeBadge)
+func (m *Model) searchLine() string {
+	role := "muted"
+	if m.searchMode {
+		role = "accent"
+	}
+	prefix := m.paint(role, " "+m.key("/")+" ")
+	hint := ""
+	if m.busy() {
+		hint = m.spinner.View() + " "
+		if !m.ui.Animations {
+			hint = "... "
+		}
+	}
+	if m.searchMode {
+		return apart(prefix+m.input.View(), hint, m.width)
+	}
+	label := m.input.Value()
+	if label == "" {
+		label = m.str.actions["/"]
+	}
+	if m.tab == TabPlaylist && len(m.playlist.Items) > 0 {
+		label = m.playlist.Title
+		hint += m.hint("A") + " "
+	}
+	if m.tab == TabSearch && m.width >= 50 {
+		hint += m.str.filters[m.filterIdx] + " "
+		if m.hideShorts && m.width >= 70 {
+			hint += " · " + m.str.hidden + " "
+		}
+	}
+	return apart(prefix+m.paint("foreground", clean(label)), m.paint("muted", hint), m.width)
+}
 
-	if lipgloss.Width(topRow) > m.width {
-		var compact []string
-		for i, name := range m.str.tabs {
-			if Tab(i) == m.tab {
-				compact = append(compact, styleTabActive.Render(name))
-			} else {
-				compact = append(compact, styleDim.Render(fmt.Sprint(i+1)))
+func (m *Model) sidebar(l layout) []string {
+	if l.side.w == 0 {
+		return nil
+	}
+	lines := []string{}
+	for _, a := range m.tabAreas(l) {
+		role := "foreground"
+		if a.tab == m.tab {
+			role = "active"
+		}
+		lines = append(lines, m.paint(role, a.label))
+	}
+	title := "ytc"
+	if !m.ui.Navigation.ShowLogo {
+		title = m.str.headings[0]
+	}
+	if m.ui.Navigation.ShowQueue && l.side.h >= 16 {
+		lines = append(lines, "", m.paint("accent", " "+m.str.queueWord))
+		for i, v := range m.queueItems {
+			if len(lines) >= l.side.h-2*l.border {
+				break
+			}
+			lines = append(lines, fmt.Sprintf(" %d %s", i+1, clean(v.Title)))
+		}
+	}
+	return m.panel(l.side, l.border, title, false, lines)
+}
+
+func (m *Model) inspector(l layout) []string {
+	r := l.info
+	if r.w == 0 {
+		return nil
+	}
+	box := r.inset(l.border)
+	w, h := box.w, box.h
+	if m.details != nil {
+		return m.panel(r, l.border, m.str.info, true, strings.Split(m.renderDetails(w, h), "\n"))
+	}
+	lines := []string{}
+	if m.tab == TabSubscriptions && m.currentLen() > 0 {
+		sub := m.subscriptions[m.cursors[m.tab]]
+		lines = append(lines, m.paint("accent", clean(sub.ChannelName)), clean(sub.ChannelID), sub.AddedAt.Format("2006-01-02"), "", m.hint("enter")+"   "+m.hint("x"))
+	} else if v, ok := m.selectedVideo(); ok {
+		p := l.preview
+		if p.w > 0 && v.Thumbnail != "" {
+			art, loaded := m.previews[v.ID]
+			rows := strings.Split(art, "\n")
+			image := make([]string, p.h)
+			if art == "" {
+				message := m.str.loadingPreview
+				if loaded {
+					message = m.str.previewError
+				}
+				image[p.h/2] = center(m.paint("muted", message), w)
+			} else if strings.HasPrefix(art, "\x1bPq") || strings.HasPrefix(art, "\x1b]1337;File=") {
+				// Inline graphics consume no text cells. Draw after the reserved
+				// blank rows so padding cannot paint over the image. Restore the
+				// cursor before emitting the panel border.
+				dx := p.x - box.x
+				move := fmt.Sprintf("\x1b[%dA\x1b[%dD", p.h-1, p.w)
+				image[p.h-1] = spaces(dx+p.w) + "\x1b7" + move + art + "\x1b8" + spaces(w-dx-p.w)
+			} else if len(rows) <= p.h {
+				for i, row := range rows {
+					if strings.ContainsRune(row, '\U0010EEEE') {
+						if len(rows) == p.h && strings.Count(row, "\U0010EEEE") == p.w {
+							image[i] = spaces(p.x-box.x) + row + spaces(w-p.w-(p.x-box.x))
+						}
+					} else {
+						image[i] = center(row, w)
+					}
+				}
+			}
+			lines = append(lines, image...)
+			lines = append(lines, "")
+		}
+		for i, s := range strings.Split(ansi.Wrap(clean(v.Title), max(1, w-2), ""), "\n") {
+			if i >= 2 {
+				break
+			}
+			lines = append(lines, m.paint("accent", " "+s))
+		}
+		if m.ui.Preview.ShowMetadata {
+			sub := ""
+			if m.subscribed[v.ChannelID] {
+				sub = m.paint("success", m.str.subBadge)
+			}
+			lines = append(lines, apart(" "+m.paint("secondary", clean(v.Channel)), sub, w))
+			var meta []string
+			for _, s := range []string{v.Duration, v.Views, shortDate(v.Published)} {
+				if s != "" {
+					meta = append(meta, clean(s))
+				}
+			}
+			lines = append(lines, m.paint("muted", " "+strings.Join(meta, " · ")))
+			if m.tab == TabDownloads {
+				d := m.downloads[m.cursors[m.tab]]
+				lines = append(lines, " "+m.downloadLabel(d), clean(d.FilePath), m.paint("error", clean(d.Err)))
 			}
 		}
-		topRow = strings.Join(compact, " ") + "  " + modeBadge
-	}
-
-	searchLabel := styleDim.Render(" / ")
-	if m.searchMode {
-		searchLabel = styleAccent.Render(" / ")
-	}
-	loadingPart := ""
-	if m.loading || m.loadingMore || m.loadingFeed || m.pendingPlaylist != nil {
-		loadingPart = " " + m.spinner.View()
-	}
-	searchRow := searchLabel + m.input.View() + loadingPart
-	if m.tab == TabPlaylist && !m.searchMode && len(m.playlist.Items) > 0 {
-		searchRow = styleAccent.Render(truncate(fmt.Sprintf(" %s · %d · %s", m.str.queueAll, len(m.playlist.Items), m.playlist.Title), m.width))
-	}
-
-	return lipgloss.JoinVertical(lipgloss.Left, topRow, searchRow)
-}
-
-func (m *Model) renderBody() string {
-	bodyH := m.visibleRows() + 2
-	leftW := m.leftPaneWidth()
-
-	if m.width < 80 && m.details != nil {
-		return styleBorder.Width(leftW).Height(bodyH).Render(m.renderDetails(m.detailWidth(), bodyH))
-	}
-	leftContent := m.renderList(leftW - 2)
-	leftPane := styleBorder.Width(leftW).Height(bodyH).MaxHeight(bodyH + 2).Render(leftContent)
-
-	if m.width < 80 {
-		return leftPane
-	}
-
-	rightW := m.width - leftW - 4
-	if rightW < 20 {
-		return leftPane
-	}
-	rightContent := m.renderDetailPane(rightW-2, bodyH)
-	rightPane := styleBorder.Width(rightW).Height(bodyH).MaxHeight(bodyH + 2).Render(rightContent)
-
-	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
-}
-
-func (m *Model) renderList(innerW int) string {
-	n := m.currentLen()
-	if n == 0 {
-		switch m.tab {
-		case TabPlaylist:
-			return styleDim.Render(m.str.emptyPlaylist)
-		case TabSearch:
-			return styleDim.Render(m.str.emptySearch)
-		case TabFeed, TabSubscriptions:
-			return styleDim.Render(m.str.emptyFeed)
-		case TabHistory:
-			return styleDim.Render(m.str.emptyHistory)
-		case TabBookmarks:
-			return styleDim.Render(m.str.emptyBookmarks)
-		case TabQueue:
-			return styleDim.Render(m.str.emptyQueue)
-		case TabDownloads:
-			return styleDim.Render(m.str.emptyDownloads)
+		if m.cachedVideo == v.ID && v.ID != "" && m.cachedDetails.Description != "" && len(lines)+4 < h {
+			lines = append(lines, "")
+			for _, s := range strings.Split(ansi.Wrap(clean(m.cachedDetails.Description), max(1, w-2), ""), "\n") {
+				if len(lines) >= h-2 {
+					break
+				}
+				lines = append(lines, " "+s)
+			}
 		}
-	}
-
-	vis := m.visibleRows()
-	start := m.offsets[m.tab]
-	end := start + vis
-	if end > n {
-		end = n
-	}
-
-	var rows []string
-	for i := start; i < end; i++ {
-		line := m.formatRow(i, innerW)
-		if i == m.cursors[m.tab] {
-			line = styleSelected.Width(innerW).Render(line)
+		if m.ui.Preview.ShowActions && len(lines) < h {
+			for len(lines) < h-1 {
+				lines = append(lines, "")
+			}
+			a, b := "i", "C"
+			if v.IsPlaylist {
+				a, b = "enter", "A"
+			}
+			lines = append(lines, " "+m.hint(a)+"  "+m.hint(b))
 		}
-		rows = append(rows, line)
-	}
-	return strings.Join(rows, "\n")
-}
-
-func (m *Model) formatRow(idx, maxW int) string {
-	prefix := "  "
-	if idx == m.cursors[m.tab] {
-		prefix = "▸ "
-	}
-
-	if m.tab == TabSubscriptions {
-		sub := m.subscriptions[idx]
-		if sub.ChannelName == sub.ChannelID {
-			return truncate(prefix+sub.ChannelID, maxW)
-		}
-		return truncate(prefix+sub.ChannelName+"  "+sub.ChannelID, maxW)
-	}
-	if m.tab == TabDownloads {
-		dl := m.downloads[idx]
-		tag := "[WAIT]"
-		switch dl.Status {
-		case models.DownloadRunning:
-			tag = fmt.Sprintf("[%3.0f%%]", dl.Progress)
-		case models.DownloadDone:
-			tag = "[DONE]"
-		case models.DownloadFailed:
-			tag = "[ERR ]"
-		}
-		return truncate(fmt.Sprintf("%s%s %s", prefix, tag, dl.Video.Title), maxW)
-	}
-
-	var v models.VideoItem
-	var extra string
-	switch m.tab {
-	case TabPlaylist:
-		v = m.playlist.Items[idx]
-		prefix += fmt.Sprintf("%d. ", idx+1)
-		extra = v.Duration
-	case TabSearch:
-		v = m.searchItems[idx]
-		if v.IsPlaylist {
-			return truncate(prefix+"["+m.str.playlist+"] "+v.Title, maxW)
-		}
-		extra = v.Duration
-	case TabFeed:
-		v = m.feedItems[idx]
-		extra = shortDate(v.Published)
-	case TabHistory:
-		h := m.histEntries[idx]
-		v = h.Video
-		if h.PositionSec > 5 {
-			extra = "@" + provider.FormatDuration(int64(h.PositionSec))
-		} else {
-			extra = v.Duration
-		}
-	case TabBookmarks:
-		v = m.bookmarks[idx]
-		extra = v.Duration
-	case TabQueue:
-		v = m.queueItems[idx]
-		extra = fmt.Sprintf("#%d", idx+1)
-	}
-
-	if extra == "" {
-		extra = "—"
-	}
-	prefixW := runewidth.StringWidth(prefix)
-	metaW := 10
-	chanW := 18
-	titleW := maxW - prefixW - metaW - chanW - 3
-	if titleW < 12 {
-		return truncate(prefix+v.Title, maxW)
-	}
-	return prefix + padRight(v.Title, titleW) + "  " + padRight(v.Channel, chanW) + " " + padLeft(extra, metaW)
-}
-
-func (m *Model) renderDetailPane(innerW, maxLines int) string {
-	if m.details != nil {
-		return m.renderDetails(innerW, maxLines)
-	}
-	if m.tab == TabSubscriptions {
-		if m.currentLen() == 0 {
-			return ""
-		}
-		sub := m.subscriptions[m.cursors[m.tab]]
-		return strings.Join([]string{styleAccent.Render(truncate(sub.ChannelName, innerW)), sub.ChannelID, sub.AddedAt.Format("2006-01-02"), "", m.str.subHint}, "\n")
-	}
-	v, ok := m.selectedVideo()
-	if !ok {
-		return styleDim.Render(m.str.selectVideo)
-	}
-
-	var parts []string
-
-	if art, has := m.previews[v.ID]; has {
-		if art != "" {
-			parts = append(parts, art)
-		}
-	} else if m.cfg.PreviewProtocol != "none" && v.Thumbnail != "" {
-		parts = append(parts, styleDim.Render(m.str.loadingPreview))
-	}
-
-	parts = append(parts, "")
-	parts = append(parts, styleAccent.Render(wrapText(v.Title, innerW)))
-
-	subMark := ""
-	if m.store != nil && m.store.IsSubscribed(v.ChannelID) {
-		subMark = m.str.subBadge
-	}
-	if v.Channel != "" {
-		parts = append(parts, truncate(m.str.labelChannel+v.Channel+subMark, innerW))
-	}
-	if v.Duration != "" {
-		parts = append(parts, m.str.labelDuration+v.Duration)
-	}
-	if v.Views != "" {
-		parts = append(parts, m.str.labelViews+v.Views)
-	}
-	if v.Published != "" {
-		parts = append(parts, m.str.labelDate+shortDate(v.Published))
-	}
-	if m.tab == TabDownloads && m.cursors[TabDownloads] < len(m.downloads) {
-		dl := m.downloads[m.cursors[TabDownloads]]
-		parts = append(parts, fmt.Sprintf("%s%s (%.1f%%)", m.str.labelStatus, dl.Status, dl.Progress))
-		if dl.FilePath != "" {
-			parts = append(parts, styleDim.Render(truncate(dl.FilePath, innerW)))
-		}
-		if dl.Err != "" {
-			parts = append(parts, styleAccent.Render(truncate(dl.Err, innerW)))
-		}
-	}
-
-	parts = append(parts, "")
-	hint := m.str.actionHint
-	if v.IsPlaylist {
-		hint = m.str.playlistHint
-	}
-	parts = append(parts, styleDim.Render(truncate(hint, innerW)))
-
-	joined := strings.Join(parts, "\n")
-	if maxLines > 0 {
-		lines := strings.Split(joined, "\n")
-		if len(lines) > maxLines {
-			joined = strings.Join(lines[:maxLines], "\n")
-		}
-	}
-	return joined
-}
-
-func (m *Model) renderFooter() string {
-	st := m.playerState
-	var bar string
-	if st.Active {
-		icon := "▶"
-		if st.Paused {
-			icon = "⏸"
-		}
-		mode := qualityLabel(m.cfg.Quality)
-		if st.AudioOnly {
-			mode = "AUDIO"
-		}
-		posStr := provider.FormatDuration(int64(st.Position))
-		durStr := provider.FormatDuration(int64(st.Duration))
-		sbTag := ""
-		if m.cfg.SponsorBlock {
-			sbTag = " [SB]"
-		}
-		bar = fmt.Sprintf("%s [%s%s] %s  %s/%s  %s:%d",
-			icon, mode, sbTag, truncate(st.Title, max(16, m.width-42)), posStr, durStr, m.str.queueWord, st.QueueLen)
 	} else {
-		bar = m.str.playerStoppedBar
+		lines = append(lines, "", center(m.paint("muted", m.str.selectVideo), w))
 	}
-
-	playerLine := stylePlayerBar.Width(m.width).Render(truncate(bar, m.width-2))
-	statusLine := styleStatus.Render(" " + truncate(m.status, m.width-2))
-	return lipgloss.JoinVertical(lipgloss.Left, playerLine, statusLine)
-}
-
-func (m *Model) renderHelp() string {
-	return styleBorder.Width(min(m.width-2, 92)).Render(m.str.helpText)
-}
-
-// truncate trims string by terminal display columns (handles Cyrillic, CJK, emoji).
-func truncate(s string, maxCols int) string {
-	if maxCols <= 0 {
-		return ""
-	}
-	if runewidth.StringWidth(s) <= maxCols {
-		return s
-	}
-	if maxCols == 1 {
-		return runewidth.Truncate(s, 1, "")
-	}
-	return runewidth.Truncate(s, maxCols, "…")
-}
-
-func padRight(s string, width int) string {
-	t := truncate(s, width)
-	w := runewidth.StringWidth(t)
-	if w >= width {
-		return t
-	}
-	return t + strings.Repeat(" ", width-w)
-}
-
-func padLeft(s string, width int) string {
-	t := truncate(s, width)
-	w := runewidth.StringWidth(t)
-	if w >= width {
-		return t
-	}
-	return strings.Repeat(" ", width-w) + t
-}
-
-func wrapText(s string, width int) string {
-	if width <= 4 {
-		return s
-	}
-	words := strings.Fields(s)
-	if len(words) == 0 {
-		return ""
-	}
-	var lines []string
-	cur := truncate(words[0], width)
-	for _, w := range words[1:] {
-		if runewidth.StringWidth(cur)+1+runewidth.StringWidth(w) > width {
-			lines = append(lines, cur)
-			cur = truncate(w, width)
-		} else {
-			cur += " " + w
-		}
-	}
-	lines = append(lines, cur)
-	return strings.Join(lines, "\n")
-}
-
-func shortDate(raw string) string {
-	if len(raw) >= 10 && raw[4] == '-' && raw[7] == '-' {
-		return raw[:10]
-	}
-	return raw
+	return m.panel(r, l.border, m.str.info, false, lines)
 }

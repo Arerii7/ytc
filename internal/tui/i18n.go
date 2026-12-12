@@ -1,6 +1,12 @@
 package tui
 
 type uiStrings struct {
+	savedFmt         string
+	saveError        string
+	queueChanged     string
+	sidebarDeferred  string
+	sidebarOff       string
+	progress         string
 	tabs             [tabCount]string
 	initMsg          string
 	searchHint       string
@@ -52,16 +58,11 @@ type uiStrings struct {
 	emptyFeed        string
 	emptyHistory     string
 	emptyBookmarks   string
-	subHint          string
 	emptyQueue       string
 	emptyDownloads   string
 	selectVideo      string
 	loadingPreview   string
 	subBadge         string
-	labelChannel     string
-	labelDuration    string
-	labelViews       string
-	labelDate        string
 	labelStatus      string
 	description      string
 	chapters         string
@@ -73,19 +74,108 @@ type uiStrings struct {
 	emptyPlaylist    string
 	openingPlaylist  string
 	playlistErr      string
-	playlistHint     string
-	queueAll         string
-	actionHint       string
 	queueWord        string
 	playerStoppedBar string
-	helpText         string
+	shortTabs        [tabCount]string
+	filters          [7]string
+	actions          map[string]string
+	headings         [4]string
+	states           [4]string
+	info             string
+	title            string
+	channel          string
+	time             string
+	date             string
+	audio            string
+	help             string
+	commands         string
+	noResults        string
+	previewError     string
+	volume           string
+	hidden           string
+	hintSearch       string
+	helpHint         string
+	loaded           string
+	emptySubs        string
+	noFeed           string
+	apply            string
+	close            string
+	open             string
 }
 
 func getStrings(lang string) uiStrings {
 	if lang == "ru" {
 		return uiStrings{
-			tabs:             [tabCount]string{"1:Поиск", "2:Лента", "3:История", "4:Закладки", "5:Очередь", "6:Загрузки", "7:Подписки", "8:Плейлист"},
-			subHint:          "Enter открыть канал · x отписаться",
+			queueChanged:    "Очередь изменилась. Проверь выбор и повтори удаление.",
+			sidebarDeferred: "Боковая панель появится при ширине от %d и высоте списка от %d",
+			sidebarOff:      "Боковая панель выключена",
+			progress:        "Прогресс",
+			info:            "Информация",
+			title:           "Название",
+			channel:         "Канал",
+			time:            "Время",
+			date:            "Дата",
+			audio:           "АУДИО",
+			help:            "Справка",
+			commands:        "Команды",
+			noResults:       "Ничего не найдено",
+			previewError:    "Превью недоступно",
+			volume:          "Громк.",
+			hidden:          "Shorts скрыты",
+			hintSearch:      "Enter Найти   Esc Отмена",
+			helpHint:        "j/k Прокрутка   PgUp/PgDn Страница   ? / Esc Закрыть",
+			loaded:          "Настройки обновлены",
+			savedFmt:        "Сохранено · тема %s · компоновка %s",
+			saveError:       "Ошибка сохранения",
+			emptySubs:       "Подписок пока нет",
+			noFeed:          "Новых видео пока нет",
+			apply:           "Применить",
+			close:           "Закрыть",
+			open:            "Открыть",
+			shortTabs:       [tabCount]string{"Поиск", "Лента", "Ист.", "Закл.", "Оч.", "Загр.", "Подп.", "Пл."},
+			filters:         [7]string{"Релевантность", "Дата", "Просмотры", "Длинные", "Средние", "Короткие", "Плейлисты"},
+			states:          [4]string{"Ожидание", "Загрузка", "Готово", "Ошибка"},
+			headings:        [4]string{"Навигация", "Видео", "Плеер", "Интерфейс"},
+			actions: map[string]string{
+				"j":         "Вниз",
+				"k":         "Вверх",
+				"g":         "В начало",
+				"G":         "В конец",
+				"/":         "Поиск",
+				"tab":       "Следующая вкладка",
+				"shift+tab": "Предыдущая вкладка",
+				"L":         "Загрузить ещё",
+				"r":         "Обновить",
+				"f":         "Фильтр",
+				"H":         "Shorts",
+				"enter":     "Играть",
+				"a":         "В очередь",
+				"A":         "Весь плейлист в очередь",
+				"x":         "Удалить / отписаться",
+				"b":         "Закладка",
+				"S":         "Подписка",
+				"c":         "Канал",
+				"d":         "Скачать",
+				"i":         "Описание",
+				"C":         "Главы",
+				"space":     "Пауза / продолжить",
+				"[":         "Назад 10 с",
+				"]":         "Вперёд 10 с",
+				"+":         "Громче",
+				"-":         "Тише",
+				"n":         "Следующее",
+				"s":         "Стоп",
+				"Q":         "Качество",
+				"T":         "Дорожки",
+				"m":         "Аудио / видео",
+				":":         "Команды",
+				"\\":        "Боковая панель",
+				"p":         "Обложка",
+				"?":         "Справка",
+				"q":         "Выход",
+			},
+
+			tabs:             [tabCount]string{"Поиск", "Лента", "История", "Закладки", "Очередь", "Загрузки", "Подписки", "Плейлист"},
 			initMsg:          "Инициализация ytc...",
 			searchHint:       "Поиск YouTube (Enter — искать, Esc — назад)...",
 			startupStatus:    "Нажми / для поиска, ? для справки",
@@ -141,10 +231,6 @@ func getStrings(lang string) uiStrings {
 			selectVideo:      "Выбери видео в списке",
 			loadingPreview:   "[загрузка превью...]",
 			subBadge:         " [подписан]",
-			labelChannel:     "Канал: ",
-			labelDuration:    "Длительность: ",
-			labelViews:       "Просмотры: ",
-			labelDate:        "Дата: ",
 			labelStatus:      "Статус: ",
 			description:      "Описание",
 			chapters:         "Главы",
@@ -156,54 +242,82 @@ func getStrings(lang string) uiStrings {
 			emptyPlaylist:    "Вставь ссылку на плейлист в поиск или открой его из результатов.",
 			openingPlaylist:  "Загрузка плейлиста… Esc отменить",
 			playlistErr:      "Ошибка плейлиста: ",
-			playlistHint:     "Enter открыть · A в очередь",
-			queueAll:         "A весь плейлист в очередь",
-			actionHint:       "i описание · C главы · a очередь",
 			queueWord:        "Очередь",
-			playerStoppedBar: "■ Плеер остановлен | Space: пауза | [/]: ±10с | m: аудио/видео | f: фильтр | ?: справка",
-			helpText: `
-  ytc — терминальный YouTube-клиент (Go TUI + Rust ytcore)
-
-  Навигация:
-    /                 Поиск YouTube
-    j / k  (↑ / ↓)    Вверх / вниз по списку
-    g / G             В начало / конец списка
-    Tab / 1..8        Переключение вкладок (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions, Playlist)
-
-  Действия с видео:
-    i / C             Описание / главы (Tab сменить, ↑↓ выбрать, Enter перейти, Esc назад)
-    A                 Добавить весь плейлист в очередь
-    Enter             Воспроизвести видео, открыть плейлист или канал
-    a                 Добавить в очередь воспроизведения
-    x                 Удалить из очереди или отписаться во вкладке Подписки
-    b                 Добавить / убрать из закладок
-    S                 Подписаться / отписаться на канал (RSS-лента)
-    c                 Открыть видео канала выбранного ролика
-    d                 Скачать видео/аудио в папку загрузок
-    L                 Загрузить ещё результаты InnerTube (автоматически в конце списка)
-    f                 Сменить фильтр поиска (relevance / date / views / long / medium / short / playlists)
-    H                 Показать / скрыть Shorts
-    r                 Обновить текущую вкладку (RSS-ленту)
-
-  Управление плеером (mpv IPC):
-    Q                 Сменить качество (360p / 480p / 720p / 1080p / best)
-    T                 Выбрать аудиодорожку или субтитры
-    Space             Пауза / продолжить
-    [ / ]             Перемотка -10с / +10с
-    - / +             Громкость -5 / +5
-    m                 Переключить режим Видео / Только аудио
-    n                 Следующее видео из очереди
-    s                 Остановить воспроизведение
-
-  q / Ctrl+C          Выход (сохраняет позицию просмотра и закрывает mpv)
-  Нажми ? или Esc, чтобы закрыть справку.
-`,
+			playerStoppedBar: "Плеер остановлен",
 		}
 	}
 
 	return uiStrings{
-		tabs:             [tabCount]string{"1:Search", "2:Feed", "3:History", "4:Bookmarks", "5:Queue", "6:Downloads", "7:Subscriptions", "8:Playlist"},
-		subHint:          "Enter open channel · x unsubscribe",
+		queueChanged:    "Queue changed. Check the selection and retry removal.",
+		sidebarDeferred: "Sidebar needs %d columns and %d rows in the list area",
+		sidebarOff:      "Sidebar disabled",
+		progress:        "Progress",
+		info:            "Info",
+		title:           "Title",
+		channel:         "Channel",
+		time:            "Time",
+		date:            "Date",
+		audio:           "AUDIO",
+		help:            "Help",
+		commands:        "Commands",
+		noResults:       "No matches",
+		previewError:    "Preview unavailable",
+		volume:          "Vol",
+		hidden:          "Shorts hidden",
+		hintSearch:      "Enter Search   Esc Cancel",
+		helpHint:        "j/k Scroll   PgUp/PgDn Page   ? / Esc Close",
+		loaded:          "Settings reloaded",
+		savedFmt:        "Saved · theme %s · layout %s",
+		saveError:       "Save failed",
+		emptySubs:       "No subscriptions yet",
+		noFeed:          "No recent videos",
+		apply:           "Apply",
+		close:           "Close",
+		open:            "Open",
+		shortTabs:       [tabCount]string{"Search", "Feed", "Hist.", "Saved", "Queue", "DL", "Subs", "List"},
+		filters:         [7]string{"Relevance", "Date", "Views", "Long", "Medium", "Short", "Playlists"},
+		states:          [4]string{"Wait", "Running", "Done", "Error"},
+		headings:        [4]string{"Navigation", "Video", "Player", "Interface"},
+		actions: map[string]string{
+			"j":         "Down",
+			"k":         "Up",
+			"g":         "First",
+			"G":         "Last",
+			"/":         "Search",
+			"tab":       "Next tab",
+			"shift+tab": "Previous tab",
+			"L":         "Load more",
+			"r":         "Refresh",
+			"f":         "Filter",
+			"H":         "Shorts",
+			"enter":     "Play",
+			"a":         "Queue",
+			"A":         "Queue playlist",
+			"x":         "Remove / unsubscribe",
+			"b":         "Bookmark",
+			"S":         "Subscribe",
+			"c":         "Channel",
+			"d":         "Download",
+			"i":         "Description",
+			"C":         "Chapters",
+			"space":     "Pause / resume",
+			"[":         "Back 10s",
+			"]":         "Forward 10s",
+			"+":         "Volume up",
+			"-":         "Volume down",
+			"n":         "Next",
+			"s":         "Stop",
+			"Q":         "Quality",
+			"T":         "Tracks",
+			"m":         "Audio / video",
+			":":         "Commands",
+			"\\":        "Sidebar",
+			"p":         "Preview",
+			"?":         "Help",
+			"q":         "Quit",
+		},
+
+		tabs:             [tabCount]string{"Search", "Feed", "History", "Bookmarks", "Queue", "Downloads", "Subscriptions", "Playlist"},
 		initMsg:          "Initializing ytc...",
 		searchHint:       "Search YouTube (Enter to search, Esc to cancel)...",
 		startupStatus:    "Press / to search, ? for help",
@@ -259,10 +373,6 @@ func getStrings(lang string) uiStrings {
 		selectVideo:      "Select a video from the list",
 		loadingPreview:   "[loading preview...]",
 		subBadge:         " [subscribed]",
-		labelChannel:     "Channel: ",
-		labelDuration:    "Duration: ",
-		labelViews:       "Views: ",
-		labelDate:        "Published: ",
 		labelStatus:      "Status: ",
 		description:      "Description",
 		chapters:         "Chapters",
@@ -274,47 +384,7 @@ func getStrings(lang string) uiStrings {
 		emptyPlaylist:    "Paste a playlist URL in search or open a playlist from the results.",
 		openingPlaylist:  "Loading playlist… Esc cancel",
 		playlistErr:      "Playlist error: ",
-		playlistHint:     "Enter open · A queue all",
-		queueAll:         "A queue playlist",
-		actionHint:       "i description · C chapters · a queue",
 		queueWord:        "Queue",
-		playerStoppedBar: "■ Stopped | Space: pause | [/]: ±10s | m: audio/video | f: filter | ?: help",
-		helpText: `
-  ytc — Terminal YouTube client (Go TUI + Rust ytcore)
-
-  Navigation:
-    /                 Search YouTube
-    j / k  (↑ / ↓)    Move up / down
-    g / G             Jump to top / bottom
-    Tab / 1..8        Switch tabs (Search, Feed, History, Bookmarks, Queue, Downloads, Subscriptions, Playlist)
-
-  Video actions:
-    i / C             Description / chapters (Tab switch, ↑↓ select, Enter jump, Esc back)
-    A                 Queue the entire playlist
-    Enter             Play video, open playlist or channel
-    a                 Add to playback queue
-    x                 Remove from queue or unsubscribe in Subscriptions
-    b                 Toggle bookmark
-    S                 Subscribe / unsubscribe to channel (RSS feed)
-    c                 Open selected video's channel
-    d                 Download video/audio to download folder
-    L                 Load more InnerTube results (automatic at the end of the list)
-    f                 Cycle search filter (relevance / date / views / long / medium / short / playlists)
-    H                 Toggle Shorts visibility
-    r                 Refresh current tab (re-fetch RSS feed)
-
-  Player controls (mpv IPC):
-    Q                 Cycle quality (360p / 480p / 720p / 1080p / best)
-    T                 Select audio or subtitles
-    Space             Pause / resume
-    [ / ]             Seek -10s / +10s
-    - / +             Volume -5 / +5
-    m                 Toggle Video / Audio-only mode
-    n                 Next video in queue
-    s                 Stop playback
-
-  q / Ctrl+C          Quit (saves watch position and closes mpv)
-  Press ? or Esc to close this help.
-`,
+		playerStoppedBar: "Stopped",
 	}
 }
