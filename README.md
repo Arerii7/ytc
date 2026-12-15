@@ -2,25 +2,66 @@
 
 # ytc
 
-A terminal YouTube client for Linux and macOS. Videos play in `mpv`. Subscriptions and history stay on your machine.
+**Fast terminal YouTube client for Linux and macOS.**<br>
+Single Go + Rust binary with HD inline thumbnails, persistent `mpv` control, local RSS feeds, and SponsorBlock.
 
 [![Release](https://img.shields.io/github/v/release/Arerii7/ytc?style=flat-square&color=ff6b78)](https://github.com/Arerii7/ytc/releases)
+[![Built with Go + Rust](https://img.shields.io/badge/built_with-Go_%2B_Rust-89b4fa?style=flat-square)](#installation)
 [![Platform](https://img.shields.io/badge/platform-Linux_%7C_macOS-8bd5a6?style=flat-square)](#installation)
-[![License: MIT](https://img.shields.io/badge/License-MIT-a6adc8?style=flat-square)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-a6adc8?style=flat-square)](LICENSE)
 
-**English** | [Русский](README.ru.md)
+**English** · [Русский](README.ru.md)
 
-[Installation](#installation) · [First run](#first-run) · [Keybindings](#keybindings) · [Configuration](docs/customization.md) · [Changelog](CHANGELOG.md)
+[Highlights](#highlights) · [Installation](#installation) · [Quick Start](#quick-start) · [Keybindings](#keybindings) · [Customization](#customization-and-data) · [Troubleshooting](#troubleshooting) · [Changelog](CHANGELOG.md)
 
-![ytc search results in Ghostty](screenshots/preview.png)
+<br>
+
+![ytc running with tokyo-night theme and dashboard layout](screenshots/preview.png)
+
+<sub><i><code>tokyo-night</code> theme with <code>dashboard</code> layout and Kitty Graphics thumbnails — ships with 8 themes and 5 layout presets.</i></sub>
 
 </div>
 
-Search for videos, browse channels and playlists, listen in audio-only mode or download files. Search and subscriptions work without a Google account or an API key. The feed uses channel RSS feeds. SponsorBlock skips community-marked segments by default.
+## Highlights
+
+<table>
+  <tr>
+    <td width="50%">
+      <b>Single Go + Rust binary</b><br>
+      Bubble Tea TUI backed by a Rust core (linked via cgo) for YouTube search, RSS feeds, SponsorBlock, and image decoding.
+    </td>
+    <td width="50%">
+      <b>HD inline thumbnails</b><br>
+      Auto-detects Kitty Graphics (Ghostty, Kitty), iTerm2 inline images, Sixel (foot), and truecolor ANSI half-blocks.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <b>Persistent <code>mpv</code> IPC control</b><br>
+      Pause, seek, adjust volume or speed (0.25×–3×), switch quality or tracks, and resume timestamps without leaving the terminal.
+    </td>
+    <td width="50%">
+      <b>Local and account-free</b><br>
+      No Google login or API key required. History, bookmarks, queue, and channel RSS subscriptions stay in a local SQLite database.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <b>Themes, layouts &amp; keymaps</b><br>
+      8 built-in themes, 5 layout presets, live <code>:</code> command palette, mouse controls, and user-defined <code>config.toml</code> / <code>keymap.toml</code>.
+    </td>
+    <td width="50%">
+      <b>Built for daily use</b><br>
+      Multi-select batch queue/bookmark/download, chapters panel, SponsorBlock skipping, CSV/OPML import, and Russian layout shortcuts.
+    </td>
+  </tr>
+</table>
 
 ## Installation
 
-Install `mpv` and `yt-dlp` first. Add `ffmpeg` to merge separate audio and video downloads and `deno` to run JavaScript for YouTube extraction. Choose the command for your system.
+### 1. Dependencies
+
+Install `mpv` and `yt-dlp`. Add `ffmpeg` to merge separate audio and video downloads and `deno` for YouTube JavaScript extraction.
 
 ```bash
 # Arch Linux
@@ -29,13 +70,16 @@ sudo pacman -S --needed mpv yt-dlp ffmpeg deno
 # Debian / Ubuntu
 sudo apt install mpv yt-dlp ffmpeg
 
+# Fedora
+sudo dnf install mpv yt-dlp ffmpeg
+
 # macOS (Homebrew)
 brew install mpv yt-dlp ffmpeg deno
 ```
 
-Then choose the prebuilt binary or build from source.
+### 2. Install `ytc`
 
-### Linux x86_64 binary
+#### Linux x86_64 binary
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -44,11 +88,13 @@ chmod +x "$HOME/.local/bin/ytc"
 "$HOME/.local/bin/ytc" --doctor
 ```
 
-This downloads the [latest published release](https://github.com/Arerii7/ytc/releases). This guide covers 0.4.0. If `ytc --version` reports an earlier version, some shortcuts may be unavailable.
+> [!NOTE]
+> Downloads the [latest published release](https://github.com/Arerii7/ytc/releases) into `~/.local/bin`. If `ytc` is not found in your shell, add `export PATH="$HOME/.local/bin:$PATH"` to your shell config and open a new terminal.
 
-### Build from source on Linux or macOS
+<details>
+<summary><b>Build from source (Linux &amp; macOS)</b></summary>
 
-Install Git, Make, Go 1.26 or later, Rust with Cargo and a C compiler. Linux also needs `objcopy` from `binutils`. The build links the Rust library into the Go executable through cgo.
+Requires Git, Make, Go 1.26+, Rust with Cargo, and a C compiler. Linux also needs `objcopy` from `binutils`. The build links the Rust static library into the Go binary via cgo.
 
 ```bash
 git clone https://github.com/Arerii7/ytc.git
@@ -58,31 +104,30 @@ make build
 make install
 ```
 
-Run `./ytc` from the project directory to try it before installing. Use `make test` to run the test suites. Both installation methods put ytc in `~/.local/bin`. If your shell cannot find it, add `export PATH="$HOME/.local/bin:$PATH"` to your shell configuration and open a new terminal.
+Run `./ytc` from the project directory to test before installing, or `make test` to run the Rust and Go test suites.
 
-## First run
+</details>
 
-1. Run `ytc`, type a query and press `Enter`. You can also start with `ytc "history of jazz"`.
-2. Use `↑` and `↓` to choose a video. Press `Enter` to open it in mpv.
-3. Return to the terminal. Press `Space` to pause, highlight another video and press `a` to queue it, or press `/` to search again.
-4. Press `?` for help or `q` to quit. If the search field has focus, press `Esc` first.
+## Quick Start
 
-### Command line
-
-Put options before the query or URL. Quote URLs, especially when they contain `&`.
+1. Run `ytc`, type a search query, and press `Enter` — or launch directly with `ytc "history of jazz"`.
+2. Move with `↑` / `↓` (or `j` / `k`) and press `Enter` to open the video in `mpv`.
+3. Back in the terminal, press `Space` to pause, `a` on another video to queue it, or `/` to start a new search.
+4. Press `?` for live help or `q` to quit (press `Esc` first if the search field is focused).
 
 ```bash
-ytc -a "lofi hip hop"                          # search in audio-only mode
-ytc -q 720 --codec h264 --audio-lang ru "linux" # prefer 720p, H.264 and Russian audio
-ytc -c                                        # resume the last video
-ytc "https://youtu.be/VIDEO_ID"               # play directly without the ytc interface
-ytc "https://www.youtube.com/playlist?list=PLAYLIST_ID"  # open tab 8
+ytc -a "lofi hip hop"                                    # search in audio-only mode
+ytc -q 720 --codec h264 --audio-lang ru "linux"          # prefer 720p, H.264, and Russian audio
+ytc -c                                                   # resume the last watched video
+ytc -s                                                   # open the RSS subscriptions feed
+ytc "https://youtu.be/VIDEO_ID"                          # play directly without the TUI
+ytc "https://www.youtube.com/playlist?list=PLAYLIST_ID"  # open playlist in tab 8
 ```
 
-Replace `VIDEO_ID` and `PLAYLIST_ID` with your own IDs. A YouTube watch link with a `list` parameter opens the whole playlist. Remove `list` to play just the video. You can also paste playlist URLs into the search field.
+Put flags before the query or URL and quote URLs containing `&`. A watch URL with a `list` parameter opens the full playlist (remove `list` to play only that video); playlist URLs also work when pasted into the search bar.
 
 <details>
-<summary><b>All CLI Flags</b></summary>
+<summary><b>All CLI flags (22 options)</b></summary>
 
 | Flag | Description |
 | :--- | :--- |
@@ -111,55 +156,10 @@ Replace `VIDEO_ID` and `PLAYLIST_ID` with your own IDs. A YouTube watch link wit
 
 </details>
 
-## Keybindings
+<details>
+<summary><b>Subscriptions &amp; import (RSS, CSV, OPML)</b></summary>
 
-Uppercase letters mean `Shift` plus the letter. Shortcuts also work at the same physical positions on a standard Russian keyboard. For example, `о` and `л` move the cursor, `.` opens search and `Ж` opens the command palette. Search text stays in the active layout.
-
-**Tabs** — `1` Search · `2` Feed · `3` History · `4` Bookmarks · `5` Queue · `6` Downloads · `7` Subscriptions · `8` Playlist.
-
-| Navigation | Action |
-| --- | --- |
-| `Tab` / `Shift+Tab` | Next or previous tab |
-| `↑` / `↓` or `k` / `j` | Move up or down |
-| `g` / `G` | First or last row |
-| `Alt+←` / `Alt+→` | Go back or forward through up to 32 views and restore the cursor position |
-| `/` | Focus search |
-| `↑` / `↓` in search | Recall queries. Press `↓` past the newest query to restore your draft |
-| `f` / `H` / `L` | Cycle filters, toggle Shorts, load more results |
-| `r` | Refresh RSS in Feed or reload local library data |
-| `:` / `?` / `q` | Command palette, help, quit |
-| `p` / `\` | Toggle preview or sidebar |
-
-| Videos and lists | Action |
-| --- | --- |
-| `Enter` | Play a video or open a channel or playlist |
-| `i` / `C` | Description or chapters. In the panel, `Tab` switches sections and `Enter` plays the selected chapter |
-| `c` / `S` | Browse the channel or subscribe |
-| `a` / `A` | Queue the selection or the entire playlist |
-| `b` / `d` | Toggle a bookmark or download a video |
-| `x` | Remove from the queue in tab 5 or unsubscribe in tab 7 |
-| `v` / `V` / `Esc` | Toggle one selection, select all loaded videos, clear the selection |
-| `y` / `Y` | Copy the highlighted link or the playing video's link with a timestamp |
-
-| Player | Action |
-| --- | --- |
-| `Space` / `s` | Pause or resume, stop |
-| `[` / `]` | Seek backward or forward 10 seconds |
-| `-` / `+` or `=` | Lower or raise volume by 5 |
-| `<` / `>` / `Backspace` | Change speed in 0.25× steps from 0.25× to 3× or reset to 1× |
-| `Q` / `T` | Cycle quality, choose audio or subtitle tracks |
-| `m` | Toggle audio-only mode for the next playback or download |
-| `n` | Play the first queued video |
-
-### Queue and downloads
-
-Mark videos with `v`, then press `a`, `b` or `d`. Each video counts once, even if it appears multiple times. Batch bookmarking keeps existing bookmarks. Up to two downloads run at once. Check progress in tab `6`.
-
-When playback is stopped and the queue is empty, `a` starts the first video immediately. The remaining videos stay in the queue. On the next launch, ytc restores the queue without autoplay. Press `n` or choose a video in tab `5` and press `Enter`. Direct video URLs and `ytc -c` leave the queue untouched.
-
-### Subscriptions
-
-Press `S` on a video or pass a channel URL, `@handle` or ID on the command line. Import subscriptions from a Google Takeout CSV or an OPML file. Imports merge channels by ID and keep existing names.
+Press `S` on any video to subscribe, or manage channels from the CLI. Imports from Google Takeout CSV or OPML merge channels by ID while keeping existing names.
 
 ```bash
 ytc --subscribe @YouTube
@@ -169,29 +169,123 @@ ytc --import subscriptions.opml
 ytc -s
 ```
 
-Tab `2` shows new videos. Tab `7` lists your channels. Subscriptions are local and do not sync with your YouTube account.
+Tab `2` shows the RSS feed of new uploads; tab `7` lists your subscribed channels. Subscriptions are stored locally and do not sync with your YouTube account.
 
-## Settings and data
+</details>
 
-Try `ytc --theme nord --layout dashboard` for one session. In the interface, press `Esc`, then `:`, select `theme nord` and press `Enter`. Repeat with `layout dashboard`. Run `:save` to keep both choices. The [configuration guide](docs/customization.md) covers mouse controls, language, video quality and keybindings.
+## Keybindings
+
+> [!TIP]
+> Uppercase letters mean `Shift` + key. Shortcuts also work at the same physical positions on a standard Russian keyboard (`о`/`л` move the cursor, `.` focuses search, `Ж` opens the command palette) while search typing stays in your active layout.
+
+**Tabs:** `1` Search · `2` Feed · `3` History · `4` Bookmarks · `5` Queue · `6` Downloads · `7` Subscriptions · `8` Playlist
+
+### Essentials
+
+| Key | Action |
+| :--- | :--- |
+| `↑` / `↓` or `k` / `j` | Move selection up or down |
+| `Tab` / `Shift+Tab` | Next or previous tab |
+| `/` · `Alt+←` / `Alt+→` | Focus search · navigate view history (up to 32 views) |
+| `Enter` | Play video, or open channel / playlist |
+| `Space` / `s` | Pause / resume, stop playback |
+| `[` / `]` · `-` / `+` | Seek ±10 seconds · adjust volume ±5 |
+| `a` / `n` | Queue selection · play next queued video |
+| `b` / `d` | Toggle bookmark · download video |
+| `i` / `C` | Open description or chapters (`Enter` plays chapter) |
+| `v` / `V` / `Esc` | Multi-select videos, select all loaded, clear selection |
+| `y` / `Y` | Copy highlighted URL · copy playing URL with timestamp |
+| `:` / `?` / `q` | Command palette, help overlay, quit |
+
+<details>
+<summary><b>Full keybindings reference &amp; queue/batch behavior</b></summary>
+
+| Navigation | Action |
+| :--- | :--- |
+| `Tab` / `Shift+Tab` | Next or previous tab |
+| `↑` / `↓` or `k` / `j` | Move up or down |
+| `g` / `G` | First or last row |
+| `Alt+←` / `Alt+→` | Go back or forward through up to 32 views and restore cursor position |
+| `/` | Focus search |
+| `↑` / `↓` in search | Recall past queries (`↓` past the newest query restores your draft) |
+| `f` / `H` / `L` | Cycle filters, toggle Shorts, load more results |
+| `r` | Refresh RSS in Feed or reload local library data |
+| `:` / `?` / `q` | Command palette, help, quit |
+| `p` / `\` | Toggle preview or sidebar |
+
+| Videos and lists | Action |
+| :--- | :--- |
+| `Enter` | Play a video or open a channel or playlist |
+| `i` / `C` | Description or chapters (`Tab` switches sections, `Enter` plays selected chapter) |
+| `c` / `S` | Browse the channel or subscribe |
+| `a` / `A` | Queue the selection or the entire playlist |
+| `b` / `d` | Toggle a bookmark or download a video |
+| `x` | Remove from the queue in tab `5` or unsubscribe in tab `7` |
+| `v` / `V` / `Esc` | Toggle one selection, select all loaded videos, clear selection |
+| `y` / `Y` | Copy the highlighted link or the playing video's link with a timestamp |
+
+| Player | Action |
+| :--- | :--- |
+| `Space` / `s` | Pause or resume, stop |
+| `[` / `]` | Seek backward or forward 10 seconds |
+| `-` / `+` or `=` | Lower or raise volume by 5 |
+| `<` / `>` / `Backspace` | Change speed in 0.25× steps (0.25× to 3×) or reset to 1× |
+| `Q` / `T` | Cycle quality, choose audio or subtitle tracks |
+| `m` | Toggle audio-only mode for the next playback or download |
+| `n` | Play the first queued video |
+
+**Queue and batch actions:** Mark videos with `v`, then press `a`, `b`, or `d`. Duplicate entries count once, and batch bookmarking preserves existing bookmarks. Up to two downloads run in parallel (track progress in tab `6`). When playback is stopped and the queue is empty, `a` starts the first video immediately and queues the rest. On the next launch, `ytc` restores the queue without autoplay — press `n` or open tab `5` and press `Enter`. Direct video URLs and `ytc -c` leave the queue untouched.
+
+</details>
+
+## Customization and Data
+
+Try themes and layouts on the fly via flags or the `:` command palette:
+
+```bash
+ytc --theme tokyo-night --layout dashboard
+ytc --list-themes
+ytc --list-layouts
+```
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="screenshots/nord-native.png" alt="ytc with nord theme and native layout" />
+      <br />
+      <sub><code>--theme nord --layout native</code></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="screenshots/catppuccin-minimal.png" alt="ytc with catppuccin-mocha theme and minimal layout" />
+      <br />
+      <sub><code>--theme catppuccin-mocha --layout minimal</code></sub>
+    </td>
+  </tr>
+</table>
+
+Inside `ytc`, press `Esc`, then `:`, pick `theme nord` or `layout dashboard`, and run `:save` to persist your choice. Built-in themes include `ytc`, `catppuccin-mocha`, `tokyo-night`, `gruvbox-dark`, `nord`, `rose-pine`, `light`, and `terminal`; layouts include `native`, `minimal`, `cinema`, `dashboard`, and `power`.
+
+See the [customization guide](docs/customization.md) for full `config.toml` options, mouse controls, language, quality/codec defaults, custom themes, and `keymap.toml` rebinding.
 
 | Default path | Contents |
-| --- | --- |
+| :--- | :--- |
 | `~/.config/ytc/config.toml` | Application settings |
 | `~/.config/ytc/keymap.toml` | Optional custom keybindings |
-| `~/.local/share/ytc/ytc.db` | Watch history, playback positions, bookmarks, subscriptions, queue and the last 100 distinct queries |
+| `~/.local/share/ytc/ytc.db` | Watch history, playback positions, bookmarks, subscriptions, queue, and last 100 distinct queries |
 | `~/.cache/ytc/thumbs/` | Thumbnail cache |
-| `~/Videos/ytc/` | Downloads |
+| `~/Videos/ytc/` | Downloaded media |
 
-XDG environment variables can change these paths. Run `ytc --version` to see your configuration, data and cache paths. The `:clear-searches` command clears search queries and keeps watch history.
+Paths respect XDG environment variables — run `ytc --version` to inspect active paths. Run `:clear-searches` inside `ytc` to clear saved search queries without affecting watch history.
 
 ## Troubleshooting
 
-| Problem | What to try |
-| --- | --- |
-| Playback fails | Run `ytc --doctor`, check that mpv is installed and update yt-dlp using its original installation method. For videos that require sign-in, you can pass your browser cookies with `ytc --cookies firefox` |
-| Blocky thumbnails | This is ANSI mode. Auto mode selects Kitty Graphics in Ghostty and Kitty, inline images in iTerm2 and Sixel in foot. For broken images, try `ytc --preview ansi` or `ytc --preview none` |
-| Copying a link fails | Use `wl-copy` from `wl-clipboard` on Wayland, `xclip` or `xsel` on X11, or `pbcopy` on macOS. The OSC 52 fallback depends on your terminal settings |
-| Configuration error | Run `ytc --check-config`. If two actions use the same key, rebind one in `keymap.toml` |
+| Issue | What to try |
+| :--- | :--- |
+| Playback fails | Run `ytc --doctor`, verify `mpv` is installed, and update `yt-dlp` via the package manager you used to install it. For age-restricted or sign-in videos, pass browser cookies with `ytc --cookies firefox` |
+| Blocky or broken thumbnails | Auto mode picks Kitty Graphics in Ghostty and Kitty, inline images in iTerm2, Sixel in `foot`, and ANSI half-blocks elsewhere. If images render poorly, try `ytc --preview ansi` or `ytc --preview none` |
+| Copying a link fails | Install `wl-copy` (`wl-clipboard`) on Wayland, `xclip` or `xsel` on X11, or use built-in `pbcopy` on macOS. The OSC 52 fallback depends on terminal clipboard settings |
+| Configuration error | Run `ytc --check-config`. If two actions share the same key, rebind one in `keymap.toml` |
 
-[MIT license](LICENSE)
+## License
+
+Released under the [MIT License](LICENSE).
