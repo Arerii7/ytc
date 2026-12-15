@@ -61,7 +61,15 @@ func (s *Store) Close() error {
 func (s *Store) migrate() error {
 	const schema = `
 	PRAGMA journal_mode=WAL;
-	CREATE TABLE IF NOT EXISTS history (
+	CREATE TABLE IF NOT EXISTS search_history (
+        id INTEGER PRIMARY KEY,
+        query TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS play_queue (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        items BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS history (
 		video_id TEXT PRIMARY KEY,
 		title TEXT NOT NULL,
 		channel TEXT NOT NULL DEFAULT '',

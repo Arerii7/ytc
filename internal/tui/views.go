@@ -228,7 +228,7 @@ func (m *Model) inspector(l layout) []string {
 	} else if v, ok := m.selectedVideo(); ok {
 		p := l.preview
 		if p.w > 0 && v.Thumbnail != "" {
-			art, loaded := m.previews[v.ID]
+			art, loaded := m.cachedPreview(v.ID)
 			rows := strings.Split(art, "\n")
 			image := make([]string, p.h)
 			if art == "" {

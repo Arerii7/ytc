@@ -29,6 +29,7 @@ const (
 	obsPause      = 3
 	obsVolume     = 4
 	obsIdleActive = 5
+	obsSpeed      = 6
 )
 
 type ipcMsg struct {
@@ -63,6 +64,8 @@ type Controller struct {
 	current          *models.VideoItem
 	pendingStartPos  float64
 	queue            []models.VideoItem
+	persistQueue     bool
+	speed            float64
 	segments         []models.SponsorSegment
 	lastSkipEnd      float64
 	state            models.PlayerState
@@ -79,6 +82,7 @@ func NewController(cfg config.Config, store *storage.Store) *Controller {
 	cfg.ExtraMpvArgs = slices.Clone(cfg.ExtraMpvArgs)
 	return &Controller{
 		cfg:         cfg,
+		speed:       1,
 		store:       store,
 		sockPath:    filepath.Join(os.TempDir(), fmt.Sprintf("ytc-mpv-%d-%d.sock", os.Getpid(), nextControllerID.Add(1))),
 		pendingReqs: make(map[int64]chan ipcReply),
@@ -125,7 +129,6 @@ func (c *Controller) playLocked(video models.VideoItem, audioOnly, resume bool, 
 		return errors.New("player controller is closed")
 	}
 	c.generation++
-	generation := c.generation
 	c.saveCurrentPositionLocked()
 
 	if resume && c.store != nil && video.ID != "" && !video.IsLive {
@@ -136,31 +139,45 @@ func (c *Controller) playLocked(video models.VideoItem, audioOnly, resume bool, 
 		}
 	}
 
+	return c.loadLocked(video, audioOnly, startPos, true)
+}
+
+// A cold start returns once mpv has been launched. The IPC worker finishes
+// the load and reports failures via LastError and WaitIdle in both UI modes.
+func (c *Controller) loadLocked(video models.VideoItem, audioOnly bool, startPos float64, retry bool) error {
+	generation := c.generation
+	c.pendingStartPos = startPos
+	c.loading = true
+	if c.conn == nil || c.audioOnly != audioOnly {
+		c.killProcessLocked()
+		if err := c.startProcessLocked(audioOnly); err != nil {
+			c.state.LastError = err.Error()
+			c.finishPlaybackLocked()
+			return err
+		}
+		// Reserve the first item so additional enqueues don't replace it.
+		c.current = &video
+		c.segments = nil
+		c.state = models.PlayerState{Active: true, VideoID: video.ID, Title: video.Title, AudioOnly: audioOnly}
+		c.workers.Go(func() { c.awaitSocket(generation, video, audioOnly, retry) })
+		return nil
+	}
 	// sendCommandLocked releases mu. A newer Play, Stop or Close owns
 	// the controller when it returns, even if a successful reply raced it.
-	for attempt := 0; attempt < 2; attempt++ {
-		if c.conn == nil || c.audioOnly != audioOnly {
+	_, err := c.sendCommandLocked("loadfile", video.URL, "replace")
+	if generation != c.generation {
+		return errors.New("playback interrupted")
+	}
+	if err != nil {
+		if c.conn != nil && retry {
 			c.killProcessLocked()
-			if err := c.startProcessLocked(audioOnly); err != nil {
-				c.finishPlaybackLocked()
-				return err
-			}
-		}
-		c.pendingStartPos = startPos
-		c.loading = true
-		_, err := c.sendCommandLocked("loadfile", video.URL, "replace")
-		if generation != c.generation {
-			return errors.New("playback interrupted")
-		}
-		if err == nil {
-			break
-		}
-		if c.conn == nil || attempt == 1 {
-			c.killProcessLocked()
-			c.finishPlaybackLocked()
-			return fmt.Errorf("mpv loadfile failed: %w", err)
+			return c.loadLocked(video, audioOnly, startPos, false)
 		}
 		c.killProcessLocked()
+		err = fmt.Errorf("mpv loadfile failed: %w", err)
+		c.state.LastError = err.Error()
+		c.finishPlaybackLocked()
+		return err
 	}
 
 	vCopy := video
@@ -241,14 +258,14 @@ func (c *Controller) EnqueueMany(items []models.VideoItem, audioOnly bool) error
 	if len(items) == 0 {
 		return nil
 	}
-	if c.current == nil || !c.state.Active {
+	if len(c.queue) == 0 && (c.current == nil || !c.state.Active) {
 		if err := c.playLocked(items[0], audioOnly, true, 0); err != nil {
 			return err
 		}
 		items = items[1:]
 	}
 	c.queue = append(c.queue, items...)
-	c.state.QueueLen = len(c.queue)
+	c.queueChangedLocked()
 	return nil
 }
 
@@ -271,7 +288,7 @@ func (c *Controller) removeFromQueueLocked(index int) bool {
 		return false
 	}
 	c.queue = slices.Delete(c.queue, index, index+1)
-	c.state.QueueLen = len(c.queue)
+	c.queueChangedLocked()
 	return true
 }
 
@@ -285,14 +302,7 @@ func (c *Controller) nextLocked() error {
 	if len(c.queue) == 0 {
 		return nil
 	}
-	next := c.queue[0]
-	c.queue[0] = models.VideoItem{}
-	c.queue = c.queue[1:]
-	if len(c.queue) == 0 {
-		c.queue = nil
-	}
-	c.state.QueueLen = len(c.queue)
-	return c.playLocked(next, c.audioOnly, true, 0)
+	return c.playQueuedLocked(0, c.audioOnly)
 }
 
 func (c *Controller) TogglePause() error {
@@ -371,6 +381,7 @@ func (c *Controller) State() models.PlayerState {
 
 func (c *Controller) stateLocked() models.PlayerState {
 	st := c.state
+	st.Speed = c.speed
 	st.PlaybackID = c.generation
 	st.QueueLen = len(c.queue)
 	return st
@@ -403,13 +414,16 @@ func (c *Controller) startProcessLocked(audioOnly bool) error {
 		"--no-terminal",
 		"--keep-open=no",
 		"--input-ipc-server=" + c.sockPath,
-		"--ytdl-format=" + provider.FormatSelector(c.cfg.Quality, audioOnly),
+		"--ytdl-format=" + provider.FormatSelector(c.cfg, audioOnly),
 	}
 
 	if audioOnly {
 		args = append(args, "--no-video")
 	}
 
+	if lang := c.cfg.AudioLanguage; lang != "" && lang != "auto" {
+		args = append(args, "--alang="+lang)
+	}
 	var rawOpts []string
 	if c.cfg.CookiesFromBrowser != "" {
 		rawOpts = append(rawOpts, "cookies-from-browser="+c.cfg.CookiesFromBrowser)
@@ -421,6 +435,9 @@ func (c *Controller) startProcessLocked(audioOnly bool) error {
 		args = append(args, "--ytdl-raw-options="+strings.Join(rawOpts, ","))
 	}
 	args = append(args, c.cfg.ExtraMpvArgs...)
+	if c.speed != 1 {
+		args = append(args, fmt.Sprintf("--speed=%g", c.speed))
+	}
 
 	cmd := exec.Command("mpv", args...)
 	cmd.Stdout = nil
@@ -435,26 +452,44 @@ func (c *Controller) startProcessLocked(audioOnly bool) error {
 	c.cmd = cmd
 	c.audioOnly = audioOnly
 
-	// Wait up to 3s for Unix socket creation and attach persistent reader.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := c.connectSocketLocked(c.sockPath); err == nil {
-			return nil
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
-
-	c.killProcessLocked()
-	return errors.New("timed out waiting for mpv IPC socket")
+	return nil
 }
 
-// connectSocketLocked opens a persistent IPC connection, launches the event
-// reader goroutine, and registers observe_property subscriptions.
-func (c *Controller) connectSocketLocked(sockPath string) error {
-	conn, err := net.DialTimeout("unix", sockPath, 200*time.Millisecond)
-	if err != nil {
-		return err
+// Dial and back off without holding mu. A stopped or superseded worker
+// must never attach its socket to a newer playback session.
+func (c *Controller) awaitSocket(generation uint64, video models.VideoItem, audioOnly, retry bool) {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conn, err := net.DialTimeout("unix", c.sockPath, 200*time.Millisecond)
+		c.mu.Lock()
+		if c.generation != generation {
+			c.mu.Unlock()
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		if err == nil {
+			c.attachSocketLocked(conn)
+			_ = c.loadLocked(video, audioOnly, c.pendingStartPos, retry)
+			c.mu.Unlock()
+			return
+		}
+		if time.Now().After(deadline) {
+			c.killProcessLocked()
+			if c.state.LastError == "" {
+				c.state.LastError = "timed out waiting for mpv IPC socket"
+			}
+			c.finishPlaybackLocked()
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+		time.Sleep(40 * time.Millisecond)
 	}
+}
+
+func (c *Controller) attachSocketLocked(conn net.Conn) {
 	c.conn = conn
 	c.state.Paused = false // The initial pause observation can arrive before loadfile replies.
 	c.workers.Go(func() { c.ipcReadLoop(conn) })
@@ -469,11 +504,11 @@ func (c *Controller) connectSocketLocked(sockPath string) error {
 		{obsPause, "pause"},
 		{obsVolume, "volume"},
 		{obsIdleActive, "idle-active"},
+		{obsSpeed, "speed"},
 	}
 	for _, o := range observers {
 		_ = c.writeAsyncLocked("observe_property", o.id, o.prop)
 	}
-	return nil
 }
 
 func (c *Controller) ipcReadLoop(conn net.Conn) {
@@ -513,8 +548,9 @@ func (c *Controller) ipcReadLoop(conn net.Conn) {
 		if err := scanner.Err(); err != nil {
 			c.state.LastError = "mpv IPC: " + err.Error()
 		}
-		_ = conn.Close()
-		c.conn = nil
+		if c.loading && c.state.LastError == "" {
+			c.state.LastError = "mpv IPC disconnected while loading"
+		}
 		// EOF can precede process exit. Always reap our child.
 		c.killProcessLocked()
 		c.finishPlaybackLocked()
@@ -599,6 +635,10 @@ func (c *Controller) handleEventLocked(m ipcMsg) {
 			if f, ok := m.Data.(float64); ok {
 				c.state.Volume = f
 			}
+		case obsSpeed:
+			if speed, ok := m.Data.(float64); ok && speed > 0 {
+				c.speed = speed
+			}
 		case obsIdleActive:
 			if idle, ok := m.Data.(bool); ok && idle && !c.loading {
 				c.state.Active = false
@@ -664,6 +704,7 @@ func (c *Controller) sendCommandLocked(cmdArgs ...any) (any, error) {
 }
 
 func (c *Controller) killProcessLocked() {
+	connected := c.conn != nil
 	if c.conn != nil {
 		_ = c.writeAsyncLocked("quit")
 		_ = c.conn.Close()
@@ -676,6 +717,10 @@ func (c *Controller) killProcessLocked() {
 	if c.cmd != nil && c.cmd.Process != nil {
 		proc := c.cmd
 		c.cmd = nil
+		if !connected {
+			// No IPC connection exists to receive quit during startup.
+			_ = proc.Process.Kill()
+		}
 		done := make(chan struct{})
 		go func() {
 			_ = proc.Wait()

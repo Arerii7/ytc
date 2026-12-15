@@ -15,11 +15,37 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Arerii7/ytc/internal/config"
 	"github.com/Arerii7/ytc/internal/core"
 	"github.com/Arerii7/ytc/internal/models"
 )
+
+var diagnosticURL = regexp.MustCompile(`(?i)(https?|socks[45]h?)://[^[:space:]]+`)
+
+// Keep a bounded, single-line diagnostic. URLs may include proxy passwords
+// or signed query parameters and must not end up in the downloads tab.
+func downloadDiagnostic(line, proxy string) string {
+	line = ansi.Strip(line)
+	if proxy != "" {
+		line = strings.ReplaceAll(line, proxy, "[proxy]")
+	}
+	line = diagnosticURL.ReplaceAllString(line, "[URL]")
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, line)
+	line = strings.TrimSpace(strings.TrimPrefix(line, "ERROR:"))
+	if runes := []rune(line); len(runes) > 400 {
+		return string(runes[:399]) + "…"
+	}
+	return line
+}
 
 var progressRegex = regexp.MustCompile(`\[download\]\s+(\d+(?:\.\d+)?)%`)
 
@@ -38,10 +64,10 @@ func (p *Provider) SetQuality(q string) {
 	p.mu.Unlock()
 }
 
-func (p *Provider) quality() string {
+func (p *Provider) format(audioOnly bool) string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.cfg.Quality
+	return FormatSelector(p.cfg, audioOnly)
 }
 
 func CheckDependencies() error {
@@ -57,20 +83,52 @@ func CheckDependencies() error {
 	return nil
 }
 
-func FormatSelector(quality string, audioOnly bool) string {
-	if audioOnly {
-		return "bestaudio/best"
+func FormatSelector(cfg config.Config, audioOnly bool) string {
+	protocol := ""
+	if cfg.StreamProtocol == "https" {
+		protocol = "[protocol=https]"
 	}
-	q := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(quality)), "p")
-	switch q {
-	case "", "best":
-		return "bestvideo+bestaudio/best"
-	default:
-		if _, err := strconv.Atoi(q); err == nil {
-			return fmt.Sprintf("bestvideo[height<=%s]+bestaudio/best[height<=%s]/best", q, q)
+	audio, combined := "bestaudio"+protocol, "best"+protocol
+	video := "bestvideo" + protocol
+	height := ""
+	q := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(cfg.Quality)), "p")
+	if q != "" && q != "best" {
+		n, err := strconv.Atoi(q)
+		if err != nil || n <= 0 {
+			n = 1080
 		}
-		return "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
+		height = fmt.Sprintf("[height<=%d]", n)
 	}
+
+	language := ""
+	if lang := cfg.AudioLanguage; lang != "" && lang != "auto" {
+		language = "[language~='(?i)^" + lang + "(?:-|$)']"
+	}
+	var choices []string
+	if audioOnly {
+		if language != "" {
+			choices = append(choices, audio+language, combined+language)
+		}
+		choices = append(choices, audio, combined)
+	} else {
+		// Relax the codec only after trying both split and muxed formats.
+		// Every alternative retains the requested transport and audio preference.
+		addVideo := func(codec string) {
+			v, b := video+codec+height, combined+codec+height
+			if language != "" {
+				choices = append(choices, v+"+"+audio+language, b+language)
+			}
+			choices = append(choices, v+"+"+audio, b)
+		}
+		if codec := map[string]string{"h264": "avc1", "vp9": "vp9", "av1": "av01"}[cfg.VideoCodec]; codec != "" {
+			addVideo("[vcodec^=" + codec + "]")
+		}
+		addVideo("")
+		if height != "" {
+			choices = append(choices, combined)
+		}
+	}
+	return strings.Join(choices, "/")
 }
 
 func (p *Provider) baseYtdlpArgs() []string {
@@ -263,13 +321,15 @@ func (e ytdlpFlatEntry) videoItem() models.VideoItem {
 
 func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOnly bool, onProgress func(float64)) (string, error) {
 	if err := os.MkdirAll(p.cfg.DownloadDir, 0o755); err != nil {
-		return "", err
+		return "", fmt.Errorf("download directory: %w", err)
 	}
 	outTpl := filepath.Join(p.cfg.DownloadDir, "%(title).120s [%(id)s].%(ext)s")
 	args := append(p.baseYtdlpArgs(),
 		"--newline",
+		"--no-playlist",
+		"--progress",
 		"--no-warnings",
-		"-f", FormatSelector(p.quality(), audioOnly),
+		"-f", p.format(audioOnly),
 		"-o", outTpl,
 		"--print", "after_move:filepath",
 	)
@@ -281,21 +341,21 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 	if p.cfg.SponsorBlock {
 		args = append(args, "--sponsorblock-mark", "all")
 	}
-	args = append(args, video.URL)
+	args = append(args, "--", video.URL)
 
 	cmd := ytdlpCommand(ctx, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("yt-dlp: %w", err)
 	}
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return "", fmt.Errorf("yt-dlp: %w", err)
 	}
 
 	stopClose := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	defer stopClose()
-	var finalPath string
+	var finalPath, diagnostic, lastLine string
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -307,10 +367,24 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 		}
 		if strings.HasPrefix(line, p.cfg.DownloadDir) {
 			finalPath = line
+		} else if line != "" {
+			lastLine = line
+			if strings.HasPrefix(line, "ERROR:") {
+				diagnostic = line
+			}
 		}
 	}
 	if err := waitYtdlp(cmd, scanner); err != nil {
-		return "", fmt.Errorf("download failed: %w", err)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if diagnostic == "" {
+			diagnostic = lastLine
+		}
+		if detail := downloadDiagnostic(diagnostic, p.cfg.Proxy); detail != "" {
+			return "", fmt.Errorf("yt-dlp: %s (%w)", detail, err)
+		}
+		return "", fmt.Errorf("yt-dlp: %w", err)
 	}
 	if onProgress != nil {
 		onProgress(100)

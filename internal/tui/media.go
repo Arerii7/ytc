@@ -15,11 +15,12 @@ import (
 )
 
 type playlistRequest struct {
-	url     string
-	tab     Tab
-	seq     int
-	enqueue bool
-	cancel  context.CancelFunc
+	fromSearch bool
+	url        string
+	tab        Tab
+	seq        int
+	enqueue    bool
+	cancel     context.CancelFunc
 }
 
 type playlistMsg struct {
@@ -135,7 +136,7 @@ func (m *Model) handleDetailKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	} else {
 		last = max(0, len(p.lines(m.detailWidth()))-m.detailRows())
 	}
-	switch key.String() {
+	switch shortcutKey(key.String()) {
 	case "ctrl+c", "esc", "q", "left":
 		if p.cancel != nil {
 			p.cancel()

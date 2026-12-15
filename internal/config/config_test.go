@@ -114,3 +114,36 @@ func TestCustomUI(t *testing.T) {
 		t.Fatal("invalid preset name")
 	}
 }
+
+func TestMediaOptions(t *testing.T) {
+	cfg := Config{VideoCodec: "H264", AudioLanguage: "pt-BR", StreamProtocol: "HTTPS"}
+	if err := cfg.NormalizeMedia(); err != nil || cfg.VideoCodec != "h264" || cfg.AudioLanguage != "pt-br" || cfg.StreamProtocol != "https" {
+		t.Fatalf("unexpected media options %+v (%v)", cfg, err)
+	}
+	for _, bad := range []Config{{VideoCodec: "unknown"}, {AudioLanguage: "ru]/best"}, {StreamProtocol: "rtmp"}} {
+		if bad.NormalizeMedia() == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestQualityValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for input, want := range map[string]string{
+		"720p": "720", " 1440P ": "1440", "BEST": "best", "360": "360", "2160": "2160",
+		"oops": "", "0": "", "-1080": "", "720pp": "", "720.5": "", "p": "", "bestp": "", "1080/other": "",
+	} {
+		if err := os.WriteFile(path, []byte("quality = '"+input+"'"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadFile(path, false)
+		check := CheckFile(path)
+		if want == "" {
+			if err == nil || check == nil {
+				t.Errorf("accepted %q (load %v, check %v)", input, err, check)
+			}
+		} else if err != nil || check != nil || cfg.Quality != want {
+			t.Errorf("%q became %q (load %v, check %v)", input, cfg.Quality, err, check)
+		}
+	}
+}

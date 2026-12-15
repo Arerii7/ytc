@@ -53,6 +53,9 @@ func (m *Model) footer(l layout) []string {
 		}
 		tags = append(tags, mode)
 	}
+	if st.Speed > 0 && st.Speed != 1 {
+		tags = append(tags, fmt.Sprintf("%g×", st.Speed))
+	}
 	if u.ShowSponsorBlock && m.cfg.SponsorBlock {
 		tags = append(tags, "SB")
 	}
@@ -128,7 +131,7 @@ func (m *Model) hints() string {
 	if m.details != nil {
 		return m.str.detailHint
 	}
-	keys := []string{"/", "enter", "a", "b", "i", "?", "C", "T", "space", ":"}
+	keys := []string{"/", "enter", "v", "a", "b", "i", "?", "C", "T", "space", ":"}
 	switch m.tab {
 	case TabQueue:
 		keys = []string{"enter", "x", "n", "space", "?"}
@@ -145,6 +148,9 @@ func (m *Model) hints() string {
 	}
 	if m.pendingPlaylist != nil {
 		return m.str.openingPlaylist
+	}
+	if len(m.chosen.items) > 0 {
+		keys = []string{"a", "b", "d", "esc"}
 	}
 	var parts []string
 	used := 1

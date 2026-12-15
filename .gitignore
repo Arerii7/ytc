@@ -1,6 +1,24 @@
+# Build and test output
 /ytc
 /rust/ytcore/target/
+*.test
+/coverage.out
+
+# Local settings and credentials
+/config.toml
+/keymap.toml
+/.aws/
+.env
+.env.*
+!.env.example
+
+# SQLite and mpv IPC
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sock
+
+# Local recordings and desktop metadata
 *.mp4
 .DS_Store

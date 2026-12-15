@@ -19,15 +19,17 @@ func (c *Controller) SetQuality(quality string) error {
 	if c.closed {
 		return ErrNoPlayback
 	}
+	if c.loading && !c.audioOnly {
+		return ErrLoading
+	}
 	if c.conn == nil || c.audioOnly {
 		c.cfg.Quality = quality
 		return nil
 	}
-	if c.loading {
-		return ErrLoading
-	}
 	video := c.current
-	if _, err := c.sendCommandLocked("set_property", "ytdl-format", provider.FormatSelector(quality, false)); err != nil {
+	cfg := c.cfg
+	cfg.Quality = quality
+	if _, err := c.sendCommandLocked("set_property", "ytdl-format", provider.FormatSelector(cfg, false)); err != nil {
 		return err
 	}
 	if video != nil && c.current == video && c.state.Active && !c.loading {
@@ -50,7 +52,7 @@ func (c *Controller) SetQuality(quality string) error {
 			if c.current == video {
 				c.loading = false
 				c.pendingStartPos = 0
-				_ = c.writeAsyncLocked("set_property", "ytdl-format", provider.FormatSelector(c.cfg.Quality, false))
+				_ = c.writeAsyncLocked("set_property", "ytdl-format", provider.FormatSelector(c.cfg, false))
 			}
 			return err
 		}

@@ -85,6 +85,7 @@ type PlayerState struct {
 	VideoID    string
 	AudioOnly  bool
 	Volume     float64
+	Speed      float64
 	QueueLen   int
 	LastError  string
 }

@@ -76,6 +76,9 @@ fn detect_terminal_protocol() -> &'static str {
         .map(|v| !v.is_empty())
         .unwrap_or(false);
 
+    if term == "foot" || term.starts_with("foot-") || term_program == "foot" {
+        return "sixel";
+    }
     if has_kitty_env || term_program.contains("ghostty") || term.contains("kitty") {
         return "kitty";
     }
@@ -251,7 +254,7 @@ pub fn render_ansi_halfblocks(img: &DynamicImage, cols: u32, rows: u32) -> Strin
         .min(target_h as f64 / src_h.max(1) as f64);
     let new_w = ((src_w as f64 * scale).round() as u32).clamp(2, target_w);
     let mut new_h = ((src_h as f64 * scale).round() as u32).clamp(2, target_h);
-    if new_h % 2 != 0 {
+    if !new_h.is_multiple_of(2) {
         new_h = (new_h + 1).min(target_h);
     }
 
@@ -374,9 +377,10 @@ fn render_sixel(img: &DynamicImage, cols: u32, rows: u32) -> String {
         }
     }
 
+    // Only rows within the current band are read, including the last partial band.
+    let mut grid = vec![0u8; (w * 6) as usize];
     for band in (0..h).step_by(6) {
         let mut used = [false; 64];
-        let mut grid = vec![0u8; (w * 6) as usize];
         for dy in 0..6 {
             let y = band + dy;
             if y >= h {
@@ -384,7 +388,7 @@ fn render_sixel(img: &DynamicImage, cols: u32, rows: u32) -> String {
             }
             for x in 0..w {
                 let p = resized.get_pixel(x, y);
-                let idx = ((p[0] as u8 >> 6) << 4) | ((p[1] as u8 >> 6) << 2) | (p[2] as u8 >> 6);
+                let idx = ((p[0] >> 6) << 4) | ((p[1] >> 6) << 2) | (p[2] >> 6);
                 used[idx as usize] = true;
                 grid[(dy * w + x) as usize] = idx;
             }

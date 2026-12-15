@@ -101,11 +101,12 @@ func TestPersistentIPCLifecycle(t *testing.T) {
 		t.Fatalf("seed watch: %v", err)
 	}
 
-	ctrl.mu.Lock()
-	if err := ctrl.connectSocketLocked(sockPath); err != nil {
-		ctrl.mu.Unlock()
+	client, err := net.DialTimeout("unix", sockPath, time.Second)
+	if err != nil {
 		t.Fatalf("connect mock socket: %v", err)
 	}
+	ctrl.mu.Lock()
+	ctrl.attachSocketLocked(client)
 	ctrl.mu.Unlock()
 
 	conn := <-connCh

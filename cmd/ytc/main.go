@@ -21,7 +21,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() { os.Exit(run()) }
 
@@ -46,7 +46,10 @@ func run() int {
 	flag.BoolVar(&flagAudio, "a", false, "audio-only mode")
 	flag.BoolVar(&flagContinue, "c", false, "continue the last watched video")
 	flag.BoolVar(&flagFeed, "s", false, "open RSS subscriptions feed tab")
-	flag.StringVar(&flagQuality, "q", "", "video quality (best, 1080, 720, 480, 360)")
+	flag.StringVar(&flagQuality, "q", "", "video quality (best or a positive height, e.g. 720, 1080p, 1440)")
+	codec := flag.String("codec", "", "preferred video codec (auto, h264, vp9, av1)")
+	audioLang := flag.String("audio-lang", "", "preferred audio language (auto, ru, en, ...)")
+	protocol := flag.String("protocol", "", "stream protocol (auto, https)")
 	flag.StringVar(&flagLang, "lang", "", "UI language (auto, en, ru)")
 	flag.StringVar(&flagCookies, "cookies", "", "browser for yt-dlp cookies (e.g. firefox, chromium)")
 	flag.StringVar(&flagProxy, "proxy", "", "HTTP/SOCKS proxy URL")
@@ -94,31 +97,45 @@ func run() int {
 		return 0
 	}
 
+	cfg, err := config.LoadFile(*path, create && !*check)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Config %s: %v\n", *path, err)
+		return 1
+	}
+
+	if flagQuality != "" {
+		cfg.Quality = flagQuality
+	}
+	if flagLang != "" {
+		cfg.Language = flagLang
+	}
+	if flagPreview != "" {
+		cfg.PreviewProtocol = flagPreview
+	}
+	if *codec != "" {
+		cfg.VideoCodec = *codec
+	}
+	if *audioLang != "" {
+		cfg.AudioLanguage = *audioLang
+	}
+	if *protocol != "" {
+		cfg.StreamProtocol = *protocol
+	}
+	if err := cfg.NormalizeMedia(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if *check || flagDoctor {
+		if err := config.CheckFile(*path); err != nil {
+			fmt.Fprintf(os.Stderr, "Config %s: %v\n", *path, err)
+			return 1
+		}
+	}
 	if flagDoctor {
-		cfg, _ := config.LoadFile(*path, create && !*check)
-		if flagPreview != "" {
-			cfg.PreviewProtocol = flagPreview
-		}
-		if flagLang != "" {
-			cfg.Language = flagLang
-		}
 		if err := provider.RunDoctor(os.Stdout, cfg); err != nil {
 			return 1
 		}
 		return 0
-	}
-
-	cfg, err := config.LoadFile(*path, create && !*check)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Config load error:", err)
-		return 1
-	}
-
-	if *check {
-		if err := config.CheckFile(*path); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
 	}
 	settings, err := cfg.Resolve(*theme, *layout)
 	if err != nil {
@@ -135,20 +152,11 @@ func run() int {
 	if flagAudio {
 		cfg.AudioOnly = true
 	}
-	if flagQuality != "" {
-		cfg.Quality = flagQuality
-	}
-	if flagLang != "" {
-		cfg.Language = flagLang
-	}
 	if flagCookies != "" {
 		cfg.CookiesFromBrowser = flagCookies
 	}
 	if flagProxy != "" {
 		cfg.Proxy = flagProxy
-	}
-	if flagPreview != "" {
-		cfg.PreviewProtocol = flagPreview
 	}
 	if flagNoShorts {
 		cfg.HideShorts = true
@@ -194,8 +202,7 @@ func run() int {
 			fmt.Fprintln(os.Stderr, "Playback error:", err)
 			return 1
 		}
-		waitUntilPlaybackEnds(ctrl)
-		return 0
+		return waitUntilPlaybackEnds(ctrl)
 	}
 
 	query := strings.TrimSpace(strings.Join(flag.Args(), " "))
@@ -215,11 +222,14 @@ func run() int {
 			fmt.Fprintln(os.Stderr, "Playback error:", err)
 			return 1
 		}
-		waitUntilPlaybackEnds(ctrl)
-		return 0
+		return waitUntilPlaybackEnds(ctrl)
 	}
 
 	// Mode 3: Full interactive TUI
+	if err := ctrl.RestoreQueue(); err != nil {
+		fmt.Fprintln(os.Stderr, "Queue:", err)
+		return 1
+	}
 	initTab := tui.TabSearch
 	if flagFeed {
 		initTab = tui.TabFeed
@@ -246,7 +256,7 @@ func run() int {
 	return 0
 }
 
-func waitUntilPlaybackEnds(ctrl *player.Controller) {
+func waitUntilPlaybackEnds(ctrl *player.Controller) int {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
@@ -254,5 +264,10 @@ func waitUntilPlaybackEnds(ctrl *player.Controller) {
 	select {
 	case <-sigCh:
 	case <-ctrl.WaitIdle():
+		if msg := ctrl.State().LastError; msg != "" {
+			fmt.Fprintln(os.Stderr, msg)
+			return 1
+		}
 	}
+	return 0
 }

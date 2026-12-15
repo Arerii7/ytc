@@ -51,6 +51,11 @@ fn guard_ffi<T: Serialize, F: FnOnce() -> Result<T, String>>(f: F) -> *mut c_cha
     }
 }
 
+/// Search for videos and return up to the requested limit.
+///
+/// # Safety
+/// Each pointer must be null or refer to a readable, immutable, NUL-terminated
+/// string for the duration of the call. Free the result with [`ytcore_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_search(
     query: *const c_char,
@@ -70,6 +75,11 @@ pub unsafe extern "C" fn ytcore_search(
     })
 }
 
+/// Fetch a search page and its continuation token.
+///
+/// # Safety
+/// Each pointer must be null or refer to a readable, immutable, NUL-terminated
+/// string for the duration of the call. Free the result with [`ytcore_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_search_page(
     query: *const c_char,
@@ -89,6 +99,11 @@ pub unsafe extern "C" fn ytcore_search_page(
     })
 }
 
+/// Resolve a channel URL, ID or handle.
+///
+/// # Safety
+/// Each pointer must be null or refer to a readable, immutable, NUL-terminated
+/// string for the duration of the call. Free the result with [`ytcore_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_resolve_channel(
     input: *const c_char,
@@ -97,6 +112,11 @@ pub unsafe extern "C" fn ytcore_resolve_channel(
     guard_ffi(|| innertube::resolve_channel(&cstr_to_string(input), Some(&cstr_to_string(proxy))))
 }
 
+/// Fetch recent videos for the supplied channel IDs.
+///
+/// # Safety
+/// Each pointer must be null or refer to a readable, immutable, NUL-terminated
+/// string for the duration of the call. Free the result with [`ytcore_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_fetch_rss(
     channel_ids_json: *const c_char,
@@ -111,6 +131,11 @@ pub unsafe extern "C" fn ytcore_fetch_rss(
     })
 }
 
+/// Fetch SponsorBlock segments for a video.
+///
+/// # Safety
+/// Each pointer must be null or refer to a readable, immutable, NUL-terminated
+/// string for the duration of the call. Free the result with [`ytcore_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_sponsorblock(
     video_id: *const c_char,
@@ -130,6 +155,11 @@ pub unsafe extern "C" fn ytcore_sponsorblock(
     })
 }
 
+/// Render a thumbnail for the requested terminal protocol.
+///
+/// # Safety
+/// Each pointer must be null or refer to a readable, immutable, NUL-terminated
+/// string for the duration of the call. Free the result with [`ytcore_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_render_preview(
     url: *const c_char,
@@ -150,6 +180,11 @@ pub unsafe extern "C" fn ytcore_render_preview(
     })
 }
 
+/// Release a response allocated by ytcore.
+///
+/// # Safety
+/// Pass null or an unchanged pointer returned by ytcore. The allocation
+/// must still be owned by the caller and must never be used again.
 #[no_mangle]
 pub unsafe extern "C" fn ytcore_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {

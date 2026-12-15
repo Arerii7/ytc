@@ -70,20 +70,24 @@ func RunDoctor(w io.Writer, cfg config.Config) error {
 		}
 	}
 
+	configPath := cfg.Path
+	if configPath == "" {
+		configPath = config.ConfigPath()
+	}
 	termProto, termHint := DetectPreviewSupport(cfg.PreviewProtocol)
 	fmt.Fprintln(w)
 	if ru {
 		fmt.Fprintf(w, "  Терминал:  TERM=%q TERM_PROGRAM=%q\n", os.Getenv("TERM"), os.Getenv("TERM_PROGRAM"))
 		fmt.Fprintf(w, "  Превью:    %s (%s)\n", termProto, termHint)
 		fmt.Fprintf(w, "  Язык:      %s (config=%s)\n", config.ResolveLanguage(cfg.Language), cfg.Language)
-		fmt.Fprintf(w, "  Конфиг:    %s\n", config.ConfigPath())
+		fmt.Fprintf(w, "  Конфиг:    %s\n", configPath)
 		fmt.Fprintf(w, "  База БД:   %s\n", filepath.Join(config.DataDir(), "ytc.db"))
 		fmt.Fprintf(w, "  Кэш:       %s\n", filepath.Join(config.CacheDir(), "thumbs"))
 	} else {
 		fmt.Fprintf(w, "  Terminal:  TERM=%q TERM_PROGRAM=%q\n", os.Getenv("TERM"), os.Getenv("TERM_PROGRAM"))
 		fmt.Fprintf(w, "  Previews:  %s (%s)\n", termProto, termHint)
 		fmt.Fprintf(w, "  Language:  %s (config=%s)\n", config.ResolveLanguage(cfg.Language), cfg.Language)
-		fmt.Fprintf(w, "  Config:    %s\n", config.ConfigPath())
+		fmt.Fprintf(w, "  Config:    %s\n", configPath)
 		fmt.Fprintf(w, "  Database:  %s\n", filepath.Join(config.DataDir(), "ytc.db"))
 		fmt.Fprintf(w, "  Cache:     %s\n", filepath.Join(config.CacheDir(), "thumbs"))
 	}
@@ -132,6 +136,9 @@ func DetectPreviewSupport(configured string) (string, string) {
 	}
 	termProg := strings.ToLower(os.Getenv("TERM_PROGRAM"))
 	term := strings.ToLower(os.Getenv("TERM"))
+	if term == "foot" || strings.HasPrefix(term, "foot-") || termProg == "foot" {
+		return "sixel", "foot terminal auto-detected"
+	}
 	if os.Getenv("KITTY_WINDOW_ID") != "" || strings.Contains(termProg, "ghostty") || strings.Contains(term, "kitty") {
 		return "kitty (HD)", "Kitty Graphics Unicode Placeholders auto-detected"
 	}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -15,6 +17,9 @@ type Config struct {
 
 	Language           string   `toml:"language"`
 	Quality            string   `toml:"quality"`
+	VideoCodec         string   `toml:"video_codec"`
+	AudioLanguage      string   `toml:"audio_language"`
+	StreamProtocol     string   `toml:"stream_protocol"`
 	AudioOnly          bool     `toml:"audio_only"`
 	HideShorts         bool     `toml:"hide_shorts"`
 	SearchLimit        int      `toml:"search_limit"`
@@ -33,6 +38,9 @@ func Default() Config {
 	return Config{
 		Language:           "auto",
 		Quality:            "1080",
+		VideoCodec:         "auto",
+		AudioLanguage:      "auto",
+		StreamProtocol:     "auto",
 		AudioOnly:          false,
 		HideShorts:         true,
 		SearchLimit:        25,
@@ -85,8 +93,7 @@ func LoadFile(path string, create bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if create && os.IsNotExist(err) {
-			_ = Save(cfg)
-			return cfg, nil
+			return cfg, Save(cfg)
 		}
 		return cfg, err
 	}
@@ -95,9 +102,6 @@ func LoadFile(path string, create bool) (Config, error) {
 	}
 	if cfg.SearchLimit <= 0 {
 		cfg.SearchLimit = 25
-	}
-	if cfg.Quality == "" {
-		cfg.Quality = "1080"
 	}
 	if cfg.SearchBackend == "" {
 		cfg.SearchBackend = "auto"
@@ -108,7 +112,47 @@ func LoadFile(path string, create bool) (Config, error) {
 	if cfg.PreviewProtocol == "" {
 		cfg.PreviewProtocol = "auto"
 	}
-	return cfg, nil
+	err = cfg.NormalizeMedia()
+	return cfg, err
+}
+
+var languageTag = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)
+
+func (c *Config) NormalizeMedia() error {
+	q := strings.ToLower(strings.TrimSpace(c.Quality))
+	switch q {
+	case "":
+		c.Quality = "1080"
+	case "best":
+		c.Quality = q
+	default:
+		digits := strings.TrimSuffix(q, "p")
+		n, err := strconv.ParseUint(digits, 10, 32)
+		if err != nil || n == 0 {
+			return fmt.Errorf("invalid quality %q (best or a positive height such as 720 or 1080p)", c.Quality)
+		}
+		c.Quality = strconv.FormatUint(n, 10)
+	}
+	for _, value := range []*string{&c.VideoCodec, &c.AudioLanguage, &c.StreamProtocol} {
+		*value = strings.ToLower(strings.TrimSpace(*value))
+		if *value == "" {
+			*value = "auto"
+		}
+	}
+	switch c.VideoCodec {
+	case "auto", "h264", "vp9", "av1":
+	default:
+		return fmt.Errorf("invalid video_codec %q (auto, h264, vp9, av1)", c.VideoCodec)
+	}
+	switch c.StreamProtocol {
+	case "auto", "https":
+	default:
+		return fmt.Errorf("invalid stream_protocol %q (auto, https)", c.StreamProtocol)
+	}
+	if c.AudioLanguage != "auto" && !languageTag.MatchString(c.AudioLanguage) {
+		return fmt.Errorf("invalid audio_language %q (auto, ru, en, ...)", c.AudioLanguage)
+	}
+	return nil
 }
 
 // ResolveLanguage returns "ru" or "en" based on config and system locale.
@@ -159,5 +203,5 @@ func CheckFile(path string) error {
 			return fmt.Errorf("unknown option %s", k)
 		}
 	}
-	return nil
+	return c.NormalizeMedia()
 }

@@ -14,6 +14,8 @@ import (
 type Binding struct{ Action, Default string }
 
 var Bindings = []Binding{
+	{"navigation.back", "alt+left"},
+	{"navigation.forward", "alt+right"},
 	{"navigation.down", "j down"},
 	{"navigation.up", "k up"},
 	{"navigation.first", "g"},
@@ -25,6 +27,10 @@ var Bindings = []Binding{
 	{"navigation.refresh", "r"},
 	{"navigation.filter", "f"},
 	{"navigation.shorts", "H"},
+	{"video.select", "v"},
+	{"video.select_all", "V"},
+	{"video.copy_link", "y"},
+	{"video.copy_timestamp", "Y"},
 	{"video.play", "enter"},
 	{"video.enqueue", "a"},
 	{"video.enqueue_all", "A"},
@@ -44,6 +50,9 @@ var Bindings = []Binding{
 	{"player.stop", "s"},
 	{"player.quality", "Q"},
 	{"player.tracks", "T"},
+	{"player.slower", "<"},
+	{"player.faster", ">"},
+	{"player.normal_speed", "backspace"},
 	{"player.mode", "m"},
 	{"interface.command_palette", ":"},
 	{"interface.toggle_sidebar", "\\"},
@@ -78,7 +87,7 @@ func loadKeys(file string) (map[string][]string, error) {
 			if key == "" || strings.ContainsAny(key, " \t\r\n") || slices.Contains([]string{"esc", "ctrl+c", "1", "2", "3", "4", "5", "6", "7", "8"}, key) {
 				return nil, fmt.Errorf("invalid or reserved key %q", key)
 			}
-			if utf8.RuneCountInString(key) > 1 && !slices.Contains(strings.Fields("space tab shift+tab enter up down left right pgup pgdown home end backspace delete f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12"), key) && !(strings.HasPrefix(key, "ctrl+") && len(key) == 6) {
+			if utf8.RuneCountInString(key) > 1 && !slices.Contains(strings.Fields("space tab shift+tab alt+left alt+right enter up down left right pgup pgdown home end backspace delete f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12"), key) && !(strings.HasPrefix(key, "ctrl+") && len(key) == 6) {
 				return nil, fmt.Errorf("unknown key %q", key)
 			}
 			if prev := used[key]; prev != "" {

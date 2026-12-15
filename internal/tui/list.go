@@ -40,6 +40,20 @@ func (m *Model) item(i int) models.VideoItem {
 	return models.VideoItem{}
 }
 
+// Cache the rendered columns only. Focus and scrollbar decoration are
+// applied afterwards and change independently of the row contents.
+type rowContent struct {
+	title, channel, extra, prefix, role         string
+	tab                                         Tab
+	width, height                               int
+	selected, header, showChannel, showDuration bool
+}
+
+type cachedRow struct {
+	content rowContent
+	lines   []string
+}
+
 func (m *Model) row(i, w, rowHeight int) []string {
 	u := m.ui.List
 	header := i < 0
@@ -77,6 +91,9 @@ func (m *Model) row(i, w, rowHeight int) []string {
 		} else {
 			v := m.item(i)
 			title, channel, extra = v.Title, v.Channel, v.Duration
+			if m.chosen.ids[v.ID] {
+				title = m.glyph("✓ ", "[x] ") + title
+			}
 			if !u.ShowDuration {
 				extra = ""
 			}
@@ -121,27 +138,47 @@ func (m *Model) row(i, w, rowHeight int) []string {
 			}
 		}
 	}
+	content := rowContent{
+		title: title, channel: channel, extra: extra, prefix: prefix, role: role,
+		tab: m.tab, width: w, height: rowHeight, selected: selected, header: header,
+		showChannel: u.ShowChannel, showDuration: u.ShowDuration,
+	}
+	if header || len(m.rowCache) == 0 {
+		return m.formatRow(content)
+	}
+	// A sliding viewport reuses every slot except the newly exposed row.
+	slot := &m.rowCache[i%len(m.rowCache)]
+	if slot.content != content {
+		slot.content = content
+		slot.lines = m.formatRow(content)
+	}
+	return slot.lines
+}
+
+func (m *Model) formatRow(r rowContent) []string {
+	title, channel, extra := r.title, r.channel, r.extra
+	w := r.width
 	paint := func(role, s string) string {
-		if selected || header {
+		if r.selected || r.header {
 			return s
 		}
 		return m.paint(role, s)
 	}
-	if !header && rowHeight == 2 {
-		if !u.ShowChannel {
+	if !r.header && r.height == 2 {
+		if !r.showChannel {
 			channel = ""
 		}
-		return []string{paint(role, padRight(prefix+title, w)), paint("muted", apart("  "+clean(channel), clean(extra)+" ", w))}
+		return []string{paint(r.role, padRight(r.prefix+title, w)), paint("muted", apart("  "+clean(channel), clean(extra)+" ", w))}
 	}
 	ew, cw := 0, 0
-	if w >= 36 && m.tab != TabSubscriptions && (u.ShowDuration || m.tab == TabDownloads || m.tab == TabFeed || m.tab == TabHistory) {
+	if w >= 36 && r.tab != TabSubscriptions && (r.showDuration || r.tab == TabDownloads || r.tab == TabFeed || r.tab == TabHistory) {
 		ew = 11
 	}
-	if w >= 56 && u.ShowChannel {
+	if w >= 56 && r.showChannel {
 		cw = min(24, w/3)
 	}
 	titleW := max(0, w-2-ew-cw)
-	line := prefix + paint(role, padRight(title, titleW))
+	line := r.prefix + paint(r.role, padRight(title, titleW))
 	if cw > 0 {
 		line += " " + paint("muted", padRight(channel, cw-1))
 	}
@@ -172,6 +209,9 @@ func (m *Model) listPanel(l layout) []string {
 	n := m.currentLen()
 	pos := min(n, m.cursors[m.tab]+1)
 	title := m.tabName(m.tab, false)
+	if n := len(m.chosen.items); n > 0 {
+		title += " · " + fmt.Sprintf(m.str.selectedFmt, n)
+	}
 	if m.ui.Navigation.ShowCounts {
 		title += fmt.Sprintf("  %d/%d", pos, n)
 		if m.tab == TabSearch && (len(m.remaining.Items) > 0 || m.remaining.Continuation != "") {
@@ -180,6 +220,9 @@ func (m *Model) listPanel(l layout) []string {
 	}
 	w := l.rows.w
 	vis := l.visibleRows()
+	if size := min(n, vis); len(m.rowCache) != size {
+		m.rowCache = make([]cachedRow, size)
+	}
 	scroll := m.ui.List.ShowScrollbar && n > vis && w > 4
 	if scroll {
 		w--
@@ -200,7 +243,15 @@ func (m *Model) listPanel(l layout) []string {
 			lines = append(lines, center(m.paint("muted", strings.TrimSpace(s)), w))
 		}
 	}
+	fittedFrom := len(lines)
 	start := m.offsets[m.tab]
+	var track, handle string
+	var thumb int
+	if scroll {
+		track = m.paint("border", m.glyph("│", "|"))
+		handle = m.paint("accent", m.glyph("█", "#"))
+		thumb = min(l.rows.h-1, start*(l.rows.h-1)/max(1, n-vis))
+	}
 	for i := start; i < min(start+vis, n); i++ {
 		for j, line := range m.row(i, w, l.rowHeight) {
 			if i == m.cursors[m.tab] {
@@ -212,15 +263,14 @@ func (m *Model) listPanel(l layout) []string {
 			}
 			if scroll {
 				at := (i-start)*l.rowHeight + j
-				thumb := min(l.rows.h-1, start*(l.rows.h-1)/max(1, n-vis))
 				if at == thumb {
-					line += m.paint("accent", m.glyph("█", "#"))
+					line += handle
 				} else {
-					line += m.paint("border", m.glyph("│", "|"))
+					line += track
 				}
 			}
 			lines = append(lines, line)
 		}
 	}
-	return m.panel(l.list, l.border, title, m.details == nil && !m.searchMode, lines)
+	return m.panelRows(l.list, l.border, title, m.details == nil && !m.searchMode, lines, fittedFrom)
 }

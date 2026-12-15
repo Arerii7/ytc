@@ -1,6 +1,11 @@
 package tui
 
 type uiStrings struct {
+	selectedFmt      string
+	historyEnd       string
+	searchCleared    string
+	copied           string
+	clipboardSent    string
 	savedFmt         string
 	saveError        string
 	queueChanged     string
@@ -106,7 +111,12 @@ type uiStrings struct {
 func getStrings(lang string) uiStrings {
 	if lang == "ru" {
 		return uiStrings{
-			queueChanged:    "Очередь изменилась. Проверь выбор и повтори удаление.",
+			selectedFmt:     "Выбрано %d",
+			historyEnd:      "Нет переходов",
+			searchCleared:   "История поиска очищена",
+			copied:          "Ссылка скопирована",
+			clipboardSent:   "Ссылка отправлена в терминал (OSC 52)",
+			queueChanged:    "Очередь изменилась. Проверь выбор и повтори действие.",
 			sidebarDeferred: "Боковая панель появится при ширине от %d и высоте списка от %d",
 			sidebarOff:      "Боковая панель выключена",
 			progress:        "Прогресс",
@@ -122,7 +132,7 @@ func getStrings(lang string) uiStrings {
 			previewError:    "Превью недоступно",
 			volume:          "Громк.",
 			hidden:          "Shorts скрыты",
-			hintSearch:      "Enter Найти   Esc Отмена",
+			hintSearch:      "↑/↓ История   Enter Найти   Esc Отмена",
 			helpHint:        "j/k Прокрутка   PgUp/PgDn Страница   ? / Esc Закрыть",
 			loaded:          "Настройки обновлены",
 			savedFmt:        "Сохранено · тема %s · компоновка %s",
@@ -137,6 +147,16 @@ func getStrings(lang string) uiStrings {
 			states:          [4]string{"Ожидание", "Загрузка", "Готово", "Ошибка"},
 			headings:        [4]string{"Навигация", "Видео", "Плеер", "Интерфейс"},
 			actions: map[string]string{
+				"alt+left":  "Назад",
+				"alt+right": "Вперёд",
+				"v":         "Выделить",
+				"V":         "Выделить все видео",
+				"esc":       "Снять выделение",
+				"y":         "Копировать ссылку",
+				"Y":         "Ссылка с текущей позиции",
+				"<":         "Медленнее",
+				">":         "Быстрее",
+				"backspace": "Обычная скорость",
 				"j":         "Вниз",
 				"k":         "Вверх",
 				"g":         "В начало",
@@ -248,7 +268,12 @@ func getStrings(lang string) uiStrings {
 	}
 
 	return uiStrings{
-		queueChanged:    "Queue changed. Check the selection and retry removal.",
+		selectedFmt:     "Selected %d",
+		historyEnd:      "No more pages",
+		searchCleared:   "Search history cleared",
+		copied:          "Link copied",
+		clipboardSent:   "Link sent to terminal (OSC 52)",
+		queueChanged:    "Queue changed. Check the selection and try again.",
 		sidebarDeferred: "Sidebar needs %d columns and %d rows in the list area",
 		sidebarOff:      "Sidebar disabled",
 		progress:        "Progress",
@@ -264,7 +289,7 @@ func getStrings(lang string) uiStrings {
 		previewError:    "Preview unavailable",
 		volume:          "Vol",
 		hidden:          "Shorts hidden",
-		hintSearch:      "Enter Search   Esc Cancel",
+		hintSearch:      "↑/↓ History   Enter Search   Esc Cancel",
 		helpHint:        "j/k Scroll   PgUp/PgDn Page   ? / Esc Close",
 		loaded:          "Settings reloaded",
 		savedFmt:        "Saved · theme %s · layout %s",
@@ -279,6 +304,16 @@ func getStrings(lang string) uiStrings {
 		states:          [4]string{"Wait", "Running", "Done", "Error"},
 		headings:        [4]string{"Navigation", "Video", "Player", "Interface"},
 		actions: map[string]string{
+			"alt+left":  "Back",
+			"alt+right": "Forward",
+			"v":         "Select",
+			"V":         "Select all videos",
+			"esc":       "Clear selection",
+			"y":         "Copy link",
+			"Y":         "Copy playing link at current time",
+			"<":         "Slower",
+			">":         "Faster",
+			"backspace": "Normal speed",
 			"j":         "Down",
 			"k":         "Up",
 			"g":         "First",

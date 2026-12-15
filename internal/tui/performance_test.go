@@ -126,3 +126,76 @@ func TestThemePreviewIsolation(t *testing.T) {
 		t.Fatal("theme did not apply independently of keymap")
 	}
 }
+
+// Exercise cursor movement, scrolling, and fresh pages with distinct titles.
+func BenchmarkListNavigation(b *testing.B) {
+	for _, mode := range []string{"cursor", "scroll", "page"} {
+		b.Run(mode, func(b *testing.B) {
+			m := sampleModel(b)
+			for i := range m.searchItems {
+				m.searchItems[i].Title = fmt.Sprintf("%d. %s", i, m.searchItems[i].Title)
+			}
+			visible := m.visibleRows()
+			n := 0
+			for b.Loop() {
+				n++
+				switch mode {
+				case "cursor":
+					m.cursors[TabSearch] = n % visible
+				case "scroll":
+					m.offsets[TabSearch] = n % (len(m.searchItems) - visible + 1)
+					m.cursors[TabSearch] = m.offsets[TabSearch] + visible - 1
+				case "page":
+					m.offsets[TabSearch] = (n % 2) * visible
+					m.cursors[TabSearch] = m.offsets[TabSearch]
+				}
+				_ = m.View()
+			}
+		})
+	}
+}
+
+func TestVisibleRowCache(t *testing.T) {
+	m := sampleModel(t)
+	for i := range m.searchItems {
+		m.searchItems[i].ID = fmt.Sprint(i)
+		m.searchItems[i].Title = fmt.Sprintf("%d %s", i, m.searchItems[i].Title)
+	}
+	check := func() {
+		t.Helper()
+		cached := m.View()
+		if len(m.rowCache) > m.visibleRows() {
+			t.Fatal("cache exceeds viewport")
+		}
+		m.rowCache = nil
+		if cached != m.View() {
+			t.Fatal("stale row after changing list state")
+		}
+	}
+	check()
+	m.cursors[TabSearch] = 2
+	m.searchItems[1].Title = "Changed title"
+	m.marked = map[string]bool{"3": true}
+	m.playerState.VideoID = "4"
+	check()
+	m.offsets[TabSearch] = 3
+	m.cursors[TabSearch] = 5
+	check()
+	m.width -= 6
+	check()
+	m.tab = TabDownloads
+	check()
+	m.downloads[0].Progress = 87
+	check()
+	m.downloads[0].Status = models.DownloadFailed
+	check()
+	u, err := m.cfg.Resolve("nord", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.apply(u)
+	if len(m.rowCache) != 0 {
+		t.Fatal("theme change kept rendered rows")
+	}
+	check()
+}

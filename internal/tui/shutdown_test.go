@@ -110,3 +110,39 @@ func TestPreviewFailureDoesNotLoop(t *testing.T) {
 		t.Fatal("stale render replaced new preview")
 	}
 }
+
+func TestBatchDownload(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte("#!/bin/sh\nfor url do :; done\necho \"$url\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.DownloadDir = bin
+	m := NewModel(cfg, nil, provider.New(cfg), nil, Options{})
+	defer m.Close()
+	var items []models.VideoItem
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		items = append(items, models.VideoItem{ID: id, URL: filepath.Join(bin, id)})
+	}
+	m.startDownloads(items)
+	for remaining := len(items); remaining > 0; {
+		select {
+		case msg := <-m.dlUpdates:
+			m.Update(msg)
+			if msg.status == models.DownloadFailed {
+				t.Fatal(msg.err)
+			}
+			if msg.status == models.DownloadDone {
+				remaining--
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("batch stalled")
+		}
+	}
+	for i, row := range m.downloads {
+		if row.Video != items[i] || row.Status != models.DownloadDone || row.FilePath != items[i].URL {
+			t.Fatal(row)
+		}
+	}
+}

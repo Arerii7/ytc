@@ -95,7 +95,7 @@ func (m *Model) handleTrackKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	menu := m.tracks
 	rows := menu.groups[menu.tab]
 	cursor := &menu.cursors[menu.tab]
-	switch msg.String() {
+	switch shortcutKey(msg.String()) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "q", "esc", "T":

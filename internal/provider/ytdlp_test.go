@@ -9,16 +9,16 @@ import (
 )
 
 func TestFormatSelector(t *testing.T) {
-	if got := FormatSelector("1080", false); got != "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" {
+	if got := FormatSelector(config.Config{Quality: "1080"}, false); got != "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" {
 		t.Fatalf("unexpected 1080 selector: %s", got)
 	}
-	if got := FormatSelector("720p", false); got != "bestvideo[height<=720]+bestaudio/best[height<=720]/best" {
+	if got := FormatSelector(config.Config{Quality: "720p"}, false); got != "bestvideo[height<=720]+bestaudio/best[height<=720]/best" {
 		t.Fatalf("unexpected 720p selector: %s", got)
 	}
-	if got := FormatSelector("1080", true); got != "bestaudio/best" {
+	if got := FormatSelector(config.Config{Quality: "1080"}, true); got != "bestaudio/best" {
 		t.Fatalf("unexpected audio selector: %s", got)
 	}
-	if got := FormatSelector("best", false); got != "bestvideo+bestaudio/best" {
+	if got := FormatSelector(config.Config{Quality: "best"}, false); got != "bestvideo+bestaudio/best" {
 		t.Fatalf("unexpected best selector: %s", got)
 	}
 }
@@ -64,5 +64,25 @@ func TestPlaylistURL(t *testing.T) {
 	item, ok := ParseYtdlpJSONLine(`{"id":"PL_1","url":"https://www.youtube.com/playlist?list=PL_1"}`)
 	if !ok || !item.IsPlaylist {
 		t.Fatal(item)
+	}
+}
+
+func TestMediaPreferences(t *testing.T) {
+	cfg := config.Config{Quality: "720", AudioLanguage: "ru", StreamProtocol: "https"}
+	for codec, prefix := range map[string]string{"h264": "avc1", "vp9": "vp9", "av1": "av01"} {
+		cfg.VideoCodec = codec
+		formats := strings.Split(FormatSelector(cfg, false), "/")
+		if len(formats) != 9 || !strings.Contains(formats[0], "^ru(?:-|$)") || strings.Contains(formats[2], "language") {
+			t.Fatalf("language preference and fallback: %v", formats)
+		}
+		for i, choice := range formats {
+			if strings.Contains(choice, "[vcodec^="+prefix+"]") != (i < 4) || strings.Count(choice, "[protocol=https]") != 1+strings.Count(choice, "+") {
+				t.Fatalf("missing constraints: %s", choice)
+			}
+		}
+	}
+	audio := FormatSelector(cfg, true)
+	if !strings.HasPrefix(audio, "bestaudio[protocol=https][language") || strings.Contains(audio, "vcodec") || !strings.HasSuffix(audio, "/best[protocol=https]") {
+		t.Fatal(audio)
 	}
 }

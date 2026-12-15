@@ -105,6 +105,12 @@ func (m *Model) glyph(s, ascii string) string {
 }
 
 func (m *Model) panel(r rect, border int, title string, focus bool, lines []string) []string {
+	return m.panelRows(r, border, title, focus, lines, len(lines))
+}
+
+// Rows from fittedFrom onwards already occupy the full interior width.
+// Avoid measuring every Unicode grapheme again when framing a list.
+func (m *Model) panelRows(r rect, border int, title string, focus bool, lines []string, fittedFrom int) []string {
 	if r.h == 0 || r.w == 0 {
 		return nil
 	}
@@ -133,13 +139,18 @@ func (m *Model) panel(r rect, border int, title string, focus bool, lines []stri
 	if border == 1 {
 		edge = m.paint(role, v)
 	}
+	var blank string
 	for i := border; i < r.h-border; i++ {
-		s := ""
-		if i-border < len(lines) {
-			s = lines[i-border]
+		if i-border >= len(lines) {
+			if blank == "" {
+				blank = edge + spaces(r.w-2*border) + edge
+			}
+			out[i] = blank
+			continue
 		}
+		s := lines[i-border]
 		// Image rows arrive fully padded. Never wrap, recolor or slice Kitty placeholders.
-		if !strings.Contains(s, "\x1b[38;2;") || !strings.ContainsRune(s, '\U0010EEEE') {
+		if i-border < fittedFrom && (!strings.Contains(s, "\x1b[38;2;") || !strings.ContainsRune(s, '\U0010EEEE')) {
 			s = fit(s, r.w-2*border)
 		}
 		out[i] = edge + s + edge

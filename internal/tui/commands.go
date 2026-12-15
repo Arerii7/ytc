@@ -18,6 +18,17 @@ func (m *Model) action(key string) string {
 	if key == "ctrl+c" || key == "esc" || len(key) == 1 && key[0] >= '1' && key[0] <= '8' {
 		return key
 	}
+	// Explicit bindings, including Cyrillic ones, always win.
+	if cmd := m.boundAction(key); cmd != "" {
+		return cmd
+	}
+	if mapped := shortcutKey(key); mapped != key {
+		return m.boundAction(mapped)
+	}
+	return ""
+}
+
+func (m *Model) boundAction(key string) string {
 	for cmd, keys := range m.ui.Keys {
 		if slices.Contains(keys, key) {
 			return cmd
@@ -82,7 +93,7 @@ func (m *Model) renderHelp() string {
 
 func (m *Model) helpKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	n := max(1, m.height-6)
-	switch k.String() {
+	switch shortcutKey(k.String()) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "j", "down":
@@ -121,7 +132,17 @@ func (c *commandMenu) matches() []string {
 	if c.query == "" {
 		return c.items
 	}
-	query := strings.ToLower(c.query)
+	matches := c.matchQuery(c.query)
+	if len(matches) == 0 {
+		if mapped := commandQuery(c.query); mapped != c.query {
+			return c.matchQuery(mapped)
+		}
+	}
+	return matches
+}
+
+func (c *commandMenu) matchQuery(query string) []string {
+	query = strings.ToLower(query)
 	var results []string
 	for _, item := range c.items {
 		if strings.EqualFold(item, query) {
@@ -141,7 +162,7 @@ func (m *Model) openCommands() (tea.Model, tea.Cmd) {
 			c.items = append(c.items, strings.TrimSuffix(kind, "s")+" "+name)
 		}
 	}
-	c.items = append(c.items, "toggle sidebar", "toggle preview", "toggle hints", "toggle mouse", "save", "reload", "help", "quit")
+	c.items = append(c.items, "toggle sidebar", "toggle preview", "toggle hints", "toggle mouse", "save", "reload", "clear-searches", "help", "quit")
 	m.commands = c
 	return m, nil
 }
@@ -204,6 +225,18 @@ func (m *Model) commandKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			next.Colors, err = m.cfg.ThemeColors(arg)
 		case "layout":
 			next, err = m.cfg.Resolve(m.ui.Theme, arg)
+		case "clear-searches":
+			if m.store != nil {
+				if err := m.store.ClearSearches(); err != nil {
+					c.err = err
+					return m, nil
+				}
+			}
+			m.nav.queries = nil
+			m.nav.queryIndex = 0
+			m.commands = nil
+			m.notify(m.str.searchCleared)
+			return m, nil
 		case "save":
 			if err := m.cfg.SaveAppearance(m.ui.Theme, m.ui.Layout); err != nil {
 				c.err = fmt.Errorf("%s %w", m.str.saveError, err)
@@ -310,13 +343,14 @@ func (m *Model) apply(u config.Settings) (tea.Model, tea.Cmd) {
 	before := m.geometry().preview
 	mouse := m.ui.Mouse
 	m.ui = u
+	m.rowCache = nil
 	m.styles = m.themeStyles(m.ui.Colors)
 	m.clampCursor()
 	m.clampDetails()
 	var cmds []tea.Cmd
 	if before != m.geometry().preview {
 		m.previewEpoch++
-		clear(m.previews)
+		m.clearPreviews()
 		cmds = append(cmds, m.maybeRenderPreviewCmd())
 	}
 	if mouse != u.Mouse {

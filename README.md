@@ -2,72 +2,25 @@
 
 # ytc
 
-**Fast, private, customizable terminal YouTube client — Go TUI + Rust core in a single binary.**
+A terminal YouTube client for Linux and macOS. Videos play in `mpv`. Subscriptions and history stay on your machine.
 
 [![Release](https://img.shields.io/github/v/release/Arerii7/ytc?style=flat-square&color=ff6b78)](https://github.com/Arerii7/ytc/releases)
-[![Go + Rust](https://img.shields.io/badge/Go_%2B_Rust-single_binary-89b4fa?style=flat-square&logo=go&logoColor=white)](#architecture)
 [![Platform](https://img.shields.io/badge/platform-Linux_%7C_macOS-8bd5a6?style=flat-square)](#installation)
-[![No API Keys](https://img.shields.io/badge/Google_API_Keys-not_required-eac27a?style=flat-square)](#highlights)
 [![License: MIT](https://img.shields.io/badge/License-MIT-a6adc8?style=flat-square)](LICENSE)
 
 **English** | [Русский](README.ru.md)
 
-[Highlights](#highlights) · [Themes & Layouts](#themes-layouts--command-palette) · [Install](#installation) · [Usage](#usage) · [Keybindings](#keybindings) · [Docs](docs/customization.md) · [FAQ](#faq)
+[Installation](#installation) · [First run](#first-run) · [Keybindings](#keybindings) · [Configuration](docs/customization.md) · [Changelog](CHANGELOG.md)
 
-<br>
-
-![ytc preview in Ghostty](screenshots/preview.png)
+![ytc search results in Ghostty](screenshots/preview.png)
 
 </div>
 
----
-
-## Highlights
-
-`ytc` combines a snappy **Bubble Tea** TUI with a compiled **Rust** core (`libytcore.a` linked via `cgo`) — giving you instant YouTube browsing, HD thumbnails, SponsorBlock, and a persistent `mpv` player with **zero Google accounts, zero API keys, and zero external runtimes**.
-
-* **Native Rust search & pagination** — direct YouTube InnerTube JSON search with continuation tokens, filters (`relevance`, `date`, `views`, `long`, `medium`, `short`, `playlists`), channel browsing, and automatic fallback to `yt-dlp`.
-* **Customizable TUI engine** — **8 built-in themes** (Catppuccin, Tokyo Night, Nord, Gruvbox, Rosé Pine, Light, Terminal, YTC), **5 layout presets** (split table, sidebar + cards, cinema, power queue, minimal), live command palette (`:`) with instant theme preview & `:save`, custom `keymap.toml`, and optional mouse + clickable timeline.
-* **HD terminal thumbnails** — auto-detects **Ghostty** and **Kitty** for crisp native PNG covers inside TUI panes via Kitty Graphics Protocol (`U=1`) with automatic 4:3 letterbox cropping and disk cache. Also supports **iTerm2**, **Sixel**, and truecolor **ANSI half-blocks**.
-* **Persistent `mpv` IPC player** — event-driven Unix JSON IPC for a single managed player window: playback queue, exact-timestamp resume, live quality switching (`Q`), audio/subtitle track picker (`T`), chapter jumping (`C`), and built-in **SponsorBlock** auto-skip.
-* **Private local library (SQLite + RSS)** — parallel Rust XML fetcher for YouTube channel RSS feeds, CSV/OPML subscription import (`--import`), `@handle` subscription resolver (`--subscribe`), watch history with progress bars, bookmarks, and background `yt-dlp` downloads.
-* **`ani-cli`-style quick modes & `--doctor`** — search from CLI args, play direct URLs or playlists, audio-only mode (`-a`), one-command resume (`ytc -c`), config validation (`--check-config`), and built-in diagnostics (`ytc --doctor`).
-
----
-
-## Themes, Layouts & Command Palette
-
-Switch themes and layouts on the fly via the command palette (`Esc` → `:`) with **live theme previews** as you scroll, and run `:save` to persist your choice cleanly into `config.toml` without touching comments or symlinks.
-
-| Layout | Style | Best For |
-| :--- | :--- | :--- |
-| **`native`** *(default)* | Top tabs + table + right inspector | Balanced daily driver |
-| **`dashboard`** | Collapsible sidebar + 2-line video cards | Wide terminals & browsing |
-| **`cinema`** | 2-line cards + large thumbnail (`48%`, up to `80` cols) | Visual discovery in Ghostty/Kitty |
-| **`power`** | Sidebar with live playback queue + block progress bar | Queue & music sessions |
-| **`minimal`** | Borderless, no table headers | Maximum density & focus |
-
-**Built-in themes:** `ytc` · `catppuccin-mocha` · `tokyo-night` · `gruvbox-dark` · `nord` · `rose-pine` · `light` · `terminal` *(plus `NO_COLOR` support)*
-
-```bash
-ytc --theme catppuccin-mocha --layout dashboard
-ytc --theme tokyo-night --layout cinema
-ytc --list-themes
-ytc --list-layouts
-ytc --check-config
-```
-
-> [!TIP]
-> Want custom themes with `inherits`, custom layouts, mouse support, or custom `keymap.toml` bindings?
-> Read the full **[Customization & Configuration Documentation →](docs/customization.md)**
-
----
+Search for videos, browse channels and playlists, listen in audio-only mode or download files. Search and subscriptions work without a Google account or an API key. The feed uses channel RSS feeds. SponsorBlock skips community-marked segments by default.
 
 ## Installation
 
-### 1. Runtime Dependencies
-
-Required: `mpv`, `yt-dlp`. Recommended: `deno` (YouTube JS challenges) and `ffmpeg` (muxing 1080p+ downloads).
+Install `mpv` and `yt-dlp` first. Add `ffmpeg` to merge separate audio and video downloads and `deno` to run JavaScript for YouTube extraction. Choose the command for your system.
 
 ```bash
 # Arch Linux
@@ -80,73 +33,53 @@ sudo apt install mpv yt-dlp ffmpeg
 brew install mpv yt-dlp ffmpeg deno
 ```
 
-### 2. Quick Install (Linux `x86_64` pre-built binary)
+Then choose the prebuilt binary or build from source.
+
+### Linux x86_64 binary
 
 ```bash
-mkdir -p ~/.local/bin
-curl -fL "https://github.com/Arerii7/ytc/releases/latest/download/ytc-linux-amd64" -o ~/.local/bin/ytc
-chmod +x ~/.local/bin/ytc
-ytc --doctor
+mkdir -p "$HOME/.local/bin"
+curl -fL https://github.com/Arerii7/ytc/releases/latest/download/ytc-linux-amd64 -o "$HOME/.local/bin/ytc"
+chmod +x "$HOME/.local/bin/ytc"
+"$HOME/.local/bin/ytc" --doctor
 ```
 
-> [!NOTE]
-> Release checksums (`checksums.txt`) are published alongside every release on the [Releases page](https://github.com/Arerii7/ytc/releases).
+This downloads the [latest published release](https://github.com/Arerii7/ytc/releases). This guide covers 0.4.0. If `ytc --version` reports an earlier version, some shortcuts may be unavailable.
 
-### 3. Build from Source (Linux & macOS)
+### Build from source on Linux or macOS
 
-Build dependencies: `go`, `rust` (`cargo`), `gcc` (plus `binutils`/`objcopy` on Linux).
+Install Git, Make, Go 1.26 or later, Rust with Cargo and a C compiler. Linux also needs `objcopy` from `binutils`. The build links the Rust library into the Go executable through cgo.
 
 ```bash
 git clone https://github.com/Arerii7/ytc.git
 cd ytc
-make build      # compiles Rust libytcore.a and links single ./ytc binary
-make test       # runs both Rust and Go test suites
-make install    # installs to ~/.local/bin/ytc
+make build
+./ytc --doctor
+make install
 ```
 
----
+Run `./ytc` from the project directory to try it before installing. Use `make test` to run the test suites. Both installation methods put ytc in `~/.local/bin`. If your shell cannot find it, add `export PATH="$HOME/.local/bin:$PATH"` to your shell configuration and open a new terminal.
 
-## Terminal Preview Support
+## First run
 
-| Terminal | Default (`auto`) | Quality | Notes |
-| :--- | :--- | :--- | :--- |
-| **Ghostty** | Kitty `U=1` | HD native pixels | Works out of the box |
-| **Kitty** | Kitty `U=1` | HD native pixels | Works out of the box |
-| **iTerm2** | iTerm2 inline | HD native pixels | Auto-detected on macOS |
-| **WezTerm / Foot / Konsole** | ANSI half-blocks | Truecolor / Sixel | Try `--preview sixel` or switch to Ghostty/Kitty for HD |
-| **Alacritty / tmux / SSH** | ANSI half-blocks | Truecolor blocks | Safe everywhere; `--preview none` disables thumbnails |
+1. Run `ytc`, type a query and press `Enter`. You can also start with `ytc "history of jazz"`.
+2. Use `↑` and `↓` to choose a video. Press `Enter` to open it in mpv.
+3. Return to the terminal. Press `Space` to pause, highlight another video and press `a` to queue it, or press `/` to search again.
+4. Press `?` for help or `q` to quit. If the search field has focus, press `Esc` first.
 
----
+### Command line
 
-## Usage
+Put options before the query or URL. Quote URLs, especially when they contain `&`.
 
 ```bash
-ytc                          # launch interactive TUI
-ytc "linux terminal"         # open TUI and search immediately
-ytc -s                       # open directly on RSS Subscriptions feed
-ytc -a "lofi hip hop"        # start in audio-only mode
-ytc -q 720 "rust tutorial"   # override video quality (best, 1080, 720, 480, 360)
-ytc -c                       # continue last watched video from saved timestamp
-ytc "https://youtu.be/..."   # play a direct URL (YouTube or any yt-dlp site)
-ytc "https://www.youtube.com/playlist?list=..."  # open a playlist in tab 8
-ytc --doctor                 # verify dependencies and terminal preview support
+ytc -a "lofi hip hop"                          # search in audio-only mode
+ytc -q 720 --codec h264 --audio-lang ru "linux" # prefer 720p, H.264 and Russian audio
+ytc -c                                        # resume the last video
+ytc "https://youtu.be/VIDEO_ID"               # play directly without the ytc interface
+ytc "https://www.youtube.com/playlist?list=PLAYLIST_ID"  # open tab 8
 ```
 
-### Descriptions, Chapters & Playlists
-
-* Press `i` for the selected video's **description** or `C` for **chapters**. Inside the right pane, `Tab` switches sections, `↑`/`↓` scroll or pick a chapter, `Enter` jumps straight to it via `mpv`, and `Esc` returns to the list.
-* Open any **playlist** from the CLI, paste its URL into search, or press `Enter` on a playlist search result (`f` → `playlists`). On tab `8:Playlist`, press `a` to queue one video or `A` to queue all available videos in order.
-
-### Local Subscriptions (No Google Account)
-
-```bash
-ytc --import subscriptions.csv          # YouTube Takeout CSV
-ytc --import subscriptions.opml         # NewPipe / FreeTube OPML
-ytc --subscribe @YouTube                # resolve @handle, /c/, /user/, or URL
-ytc --subscribe UCBR8-60-B28hp2BmDPdntcQ
-```
-
-Import merges by channel ID while keeping existing names. In tab `7:Subscriptions`, press `Enter` to browse a channel or `x` to unsubscribe.
+Replace `VIDEO_ID` and `PLAYLIST_ID` with your own IDs. A YouTube watch link with a `list` parameter opens the whole playlist. Remove `list` to play just the video. You can also paste playlist URLs into the search field.
 
 <details>
 <summary><b>All CLI Flags</b></summary>
@@ -156,7 +89,10 @@ Import merges by channel ID while keeping existing names. In tab `7:Subscription
 | `-a` | Audio-only mode |
 | `-c` | Continue the last watched video from its saved timestamp |
 | `-s` | Start directly on the RSS Subscriptions feed tab |
-| `-q <quality>` | Video quality (`best`, `1080`, `720`, `480`, `360`) |
+| `-q <quality>` | Video quality (`best` or a height such as `720p`, `1080`, `1440`) |
+| `--codec <codec>` | Video codec (`auto`, `h264`, `vp9`, `av1`) |
+| `--audio-lang <lang>` | Preferred audio language (`auto`, `ru`, `en`, `pt-BR`, etc.) |
+| `--protocol <protocol>` | Stream protocol (`auto`, `https`) |
 | `--theme <name>` | Override UI theme for this session |
 | `--layout <name>` | Override UI layout preset for this session |
 | `--list-themes` / `--list-layouts` | List built-in and local themes or layouts |
@@ -175,95 +111,87 @@ Import merges by channel ID while keeping existing names. In tab `7:Subscription
 
 </details>
 
----
-
 ## Keybindings
 
-Every navigation shortcut can be customized via `keymap.toml` — see the [Keybindings Docs](docs/customization.md#custom-keybindings-keymaptoml).
+Uppercase letters mean `Shift` plus the letter. Shortcuts also work at the same physical positions on a standard Russian keyboard. For example, `о` and `л` move the cursor, `.` opens search and `Ж` opens the command palette. Search text stays in the active layout.
 
-| Category | Keys | Action |
-| :--- | :--- | :--- |
-| **Navigation** | `/` · `j`/`k` (`↑`/`↓`) · `g`/`G` | Search · move cursor · jump to top/bottom |
-| | `Tab` / `Shift+Tab` / `1`–`8` | Switch tabs (`Search`, `Feed`, `History`, `Bookmarks`, `Queue`, `Downloads`, `Subscriptions`, `Playlist`) |
-| | `L` · `f` · `H` · `r` | Load more results · cycle search filter · toggle Shorts · refresh tab/RSS |
-| **Video & Library** | `Enter` · `a` · `A` · `x` | Play / open · enqueue · enqueue playlist · remove from queue / unsubscribe |
-| | `i` · `C` · `c` · `b` · `S` · `d` | Description · chapters · browse channel · bookmark · subscribe · download |
-| **Player (`mpv`)** | `Space` · `[` / `]` · `-` / `+` | Pause/resume · seek -10s / +10s · volume -5 / +5 |
-| | `Q` · `T` · `m` · `n` · `s` | Cycle quality · audio/subtitle tracks · video/audio mode · next · stop |
-| **Interface** | `:` · `\` · `p` · `?` · `q` | Command palette · toggle sidebar · toggle preview · scrollable help · quit |
+**Tabs** — `1` Search · `2` Feed · `3` History · `4` Bookmarks · `5` Queue · `6` Downloads · `7` Subscriptions · `8` Playlist.
 
----
+| Navigation | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Next or previous tab |
+| `↑` / `↓` or `k` / `j` | Move up or down |
+| `g` / `G` | First or last row |
+| `Alt+←` / `Alt+→` | Go back or forward through up to 32 views and restore the cursor position |
+| `/` | Focus search |
+| `↑` / `↓` in search | Recall queries. Press `↓` past the newest query to restore your draft |
+| `f` / `H` / `L` | Cycle filters, toggle Shorts, load more results |
+| `r` | Refresh RSS in Feed or reload local library data |
+| `:` / `?` / `q` | Command palette, help, quit |
+| `p` / `\` | Toggle preview or sidebar |
 
-## Architecture
+| Videos and lists | Action |
+| --- | --- |
+| `Enter` | Play a video or open a channel or playlist |
+| `i` / `C` | Description or chapters. In the panel, `Tab` switches sections and `Enter` plays the selected chapter |
+| `c` / `S` | Browse the channel or subscribe |
+| `a` / `A` | Queue the selection or the entire playlist |
+| `b` / `d` | Toggle a bookmark or download a video |
+| `x` | Remove from the queue in tab 5 or unsubscribe in tab 7 |
+| `v` / `V` / `Esc` | Toggle one selection, select all loaded videos, clear the selection |
+| `y` / `Y` | Copy the highlighted link or the playing video's link with a timestamp |
 
-`ytc` links a compiled Rust static library (`libytcore.a`) directly into the Go binary via `cgo`, producing a single standalone executable with zero runtime overhead:
+| Player | Action |
+| --- | --- |
+| `Space` / `s` | Pause or resume, stop |
+| `[` / `]` | Seek backward or forward 10 seconds |
+| `-` / `+` or `=` | Lower or raise volume by 5 |
+| `<` / `>` / `Backspace` | Change speed in 0.25× steps from 0.25× to 3× or reset to 1× |
+| `Q` / `T` | Cycle quality, choose audio or subtitle tracks |
+| `m` | Toggle audio-only mode for the next playback or download |
+| `n` | Play the first queued video |
 
-```text
-┌──────────────────────────────────────────────────────────┐
-│                        ytc binary                        │
-├─────────────────────────────┬────────────────────────────┤
-│  Go (cmd/ytc, internal/...) │   Rust (rust/ytcore)       │
-│  • Bubble Tea / Lip Gloss   │   • InnerTube search/pages │
-│  • Theme & layout engine    │   • @handle resolver       │
-│  • mpv JSON IPC controller  │   • Parallel RSS fetcher   │
-│  • SQLite (modernc.org)     │   • SponsorBlock client    │
-│  • yt-dlp & TOML config     │   • Kitty/Sixel/ANSI/iTerm │
-└─────────────────────────────┴────────────────────────────┘
+### Queue and downloads
+
+Mark videos with `v`, then press `a`, `b` or `d`. Each video counts once, even if it appears multiple times. Batch bookmarking keeps existing bookmarks. Up to two downloads run at once. Check progress in tab `6`.
+
+When playback is stopped and the queue is empty, `a` starts the first video immediately. The remaining videos stay in the queue. On the next launch, ytc restores the queue without autoplay. Press `n` or choose a video in tab `5` and press `Enter`. Direct video URLs and `ytc -c` leave the queue untouched.
+
+### Subscriptions
+
+Press `S` on a video or pass a channel URL, `@handle` or ID on the command line. Import subscriptions from a Google Takeout CSV or an OPML file. Imports merge channels by ID and keep existing names.
+
+```bash
+ytc --subscribe @YouTube
+ytc --subscribe UCBR8-60-B28hp2BmDPdntcQ
+ytc --import subscriptions.csv
+ytc --import subscriptions.opml
+ytc -s
 ```
 
-Data and caches follow XDG paths: `~/.config/ytc/config.toml`, `~/.local/share/ytc/ytc.db`, and `~/.cache/ytc/thumbs/`.
+Tab `2` shows new videos. Tab `7` lists your channels. Subscriptions are local and do not sync with your YouTube account.
 
----
+## Settings and data
 
-## Documentation
+Try `ytc --theme nord --layout dashboard` for one session. In the interface, press `Esc`, then `:`, select `theme nord` and press `Enter`. Repeat with `layout dashboard`. Run `:save` to keep both choices. The [configuration guide](docs/customization.md) covers mouse controls, language, video quality and keybindings.
 
-* **[Customization, Themes, Layouts & Keymaps](docs/customization.md)** *(English)*
-* **[Кастомизация, темы, лейауты и горячие клавиши](docs/customization.ru.md)** *(Русский)*
-* **[Changelog & Releases](https://github.com/Arerii7/ytc/releases)**
+| Default path | Contents |
+| --- | --- |
+| `~/.config/ytc/config.toml` | Application settings |
+| `~/.config/ytc/keymap.toml` | Optional custom keybindings |
+| `~/.local/share/ytc/ytc.db` | Watch history, playback positions, bookmarks, subscriptions, queue and the last 100 distinct queries |
+| `~/.cache/ytc/thumbs/` | Thumbnail cache |
+| `~/Videos/ytc/` | Downloads |
 
----
+XDG environment variables can change these paths. Run `ytc --version` to see your configuration, data and cache paths. The `:clear-searches` command clears search queries and keeps watch history.
 
-## FAQ
+## Troubleshooting
 
-<details>
-<summary><b>Video fails to open or closes right away?</b></summary>
+| Problem | What to try |
+| --- | --- |
+| Playback fails | Run `ytc --doctor`, check that mpv is installed and update yt-dlp using its original installation method. For videos that require sign-in, you can pass your browser cookies with `ytc --cookies firefox` |
+| Blocky thumbnails | This is ANSI mode. Auto mode selects Kitty Graphics in Ghostty and Kitty, inline images in iTerm2 and Sixel in foot. For broken images, try `ytc --preview ansi` or `ytc --preview none` |
+| Copying a link fails | Use `wl-copy` from `wl-clipboard` on Wayland, `xclip` or `xsel` on X11, or `pbcopy` on macOS. The OSC 52 fallback depends on your terminal settings |
+| Configuration error | Run `ytc --check-config`. If two actions use the same key, rebind one in `keymap.toml` |
 
-1. Run `ytc --doctor` to verify `mpv`, `yt-dlp`, and `deno` are installed.
-2. Keep `yt-dlp` up to date — YouTube changes stream extraction frequently (`yt-dlp -U` or via your package manager).
-3. On playback errors, `ytc` displays the exact `mpv` reason in the bottom status bar.
-
-</details>
-
-<details>
-<summary><b>How do I save a theme or layout permanently?</b></summary>
-
-Press `Esc`, then `:` to open the command palette, pick your `theme <name>` and `layout <name>`, and run `:save`. It updates only `ui.theme` and `ui.layout` in `config.toml` while preserving comments, formatting, and symlinks.
-
-</details>
-
-<details>
-<summary><b>Thumbnails look blocky / pixelated?</b></summary>
-
-Your terminal is using the universal ANSI half-block fallback. For razor-sharp HD thumbnails inside the TUI, run `ytc` in **Ghostty**, **Kitty**, or **iTerm2** (auto-detected), or try `--preview sixel` in Sixel-capable terminals. Check `ytc --doctor` for details.
-
-</details>
-
-<details>
-<summary><b>How do I watch age-restricted videos or bypass bot checks?</b></summary>
-
-Pass browser cookies with `ytc --cookies firefox` (or set `cookies_from_browser = "firefox"` in `~/.config/ytc/config.toml`).
-
-</details>
-
-<details>
-<summary><b>How do subscriptions work without a Google account?</b></summary>
-
-Press `S` on any video (or run `ytc --subscribe @handle` / `--import subscriptions.opml`) to save channels locally in SQLite. Tab `2:Feed` polls official YouTube RSS feeds in parallel using Rust — instant, private, and no API keys needed.
-
-</details>
-
----
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+[MIT license](LICENSE)

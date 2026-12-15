@@ -1,22 +1,22 @@
-# Руководство по кастомизации и конфигурации
+# Настройка ytc
 
 [English](customization.md) | **Русский** · [← Назад к README](../README.ru.md)
 
-`ytc` поддерживает гибкую настройку интерфейса: встроенные темы и пресеты лейаутов, живой предпросмотр через палитру команд (`:`), кастомные раскладки клавиш (`keymap.toml`) и бережную работу с dotfiles/симлинками.
+Для смены темы или макета откройте [палитру команд](#палитра-команд). Для постоянной настройки воспроизведения используйте [config.toml](#параметры-программы), для изменения клавиш — [keymap.toml](#назначение-клавиш).
 
 ---
 
 ## Файлы конфигурации
 
-Вся конфигурация хранится в `~/.config/ytc/` (или `$XDG_CONFIG_HOME/ytc/`, либо рядом с файлом, переданным через `--config`):
+По умолчанию ytc ищет настройки в `~/.config/ytc/`. Если задана переменная `XDG_CONFIG_HOME`, программа использует `$XDG_CONFIG_HOME/ytc/`. При запуске с `--config` дополнительные файлы ищутся рядом с указанным файлом.
 
 ```text
 ~/.config/ytc/
 ├── config.toml          # Основные настройки + переопределения [ui]
-├── keymap.toml          # Кастомные горячие клавиши (опционально)
+├── keymap.toml          # Свои горячие клавиши
 ├── themes/              # Свои темы (*.toml)
 │   └── berry.toml
-└── layouts/             # Свои лейауты (*.toml)
+└── layouts/             # Свои макеты (*.toml)
     └── ultrawide.toml
 ```
 
@@ -26,41 +26,42 @@
 
 ```bash
 ytc --list-themes                                 # список встроенных и локальных тем
-ytc --list-layouts                                # список встроенных и локальных лейаутов
-ytc --theme catppuccin-mocha --layout dashboard   # переопределить тему и лейаут на запуск
+ytc --list-layouts                                # список встроенных и локальных макетов
+ytc --theme catppuccin-mocha --layout dashboard   # переопределить тему и макет на запуск
 ytc --config ~/.config/ytc/work.toml --check-config
 ytc --print-default-config                        # вывести базовый config.toml
 ```
 
 > [!TIP]
-> После ручного редактирования `config.toml`, тем, лейаутов или `keymap.toml` запускай `ytc --check-config` — он сразу проверит опечатки, неизвестные поля и конфликты клавиш.
+> После изменений запустите `ytc --check-config`. Для проверки отдельного файла используйте `ytc --config путь/к/config.toml --check-config`.
 
 ---
 
-## Палитра команд (`:`)
+## Палитра команд
 
-Выйди из строки поиска по `Esc` и нажми `:`, чтобы открыть палитру команд:
+Нажмите `Esc`, затем `:`. Начните вводить название команды и подтвердите выбор клавишей `Enter`.
 
 * `↑` / `↓` (или `Tab` / `Shift+Tab`) перемещают курсор по командам.
-* **Живой предпросмотр тем:** при наведении на `theme <имя>` цвета меняются мгновенно без записи на диск; `Esc` возвращает исходную тему.
+* При выборе строки `theme <имя>` интерфейс показывает новые цвета. Нажмите `Esc`, чтобы вернуть прежнюю тему.
 * Ввод текста фильтрует список без учёта регистра.
 
 | Команда | Действие |
 | :--- | :--- |
 | `theme <name>` | Сменить тему для текущей сессии |
-| `layout <name>` | Сменить лейаут для текущей сессии |
+| `layout <name>` | Сменить макет для текущей сессии |
 | `save` | Сохранить активные `theme` и `layout` в `config.toml` (сохраняет комментарии, форматирование, симлинки и остальные поля) |
 | `reload` | Перечитать UI-настройки, язык и `keymap.toml` без остановки `mpv` |
 | `toggle sidebar` | Переключить навигацию между `top` и `sidebar` (клавиша `\`) |
 | `toggle preview` | Показать или скрыть превью обложек (клавиша `p`) |
 | `toggle hints` | Показать или скрыть контекстные подсказки клавиш внизу |
 | `toggle mouse` | Включить / выключить мышь (клики, скролл и кликабельный прогресс-бар) |
+| `clear-searches` | Очистить локальную историю запросов |
 | `help` | Открыть прокручиваемую справку (`?`) |
 | `quit` | Корректно выйти из `ytc` |
 
 ---
 
-## Встроенные темы и лейауты
+## Встроенные темы и макеты
 
 ### Темы (8 встроенных)
 
@@ -71,20 +72,20 @@ ytc --print-default-config                        # вывести базовы�
 | `tokyo-night` | Глубокий индиго и неоновые акценты (Tokyo Night) |
 | `gruvbox-dark` | Тёплая ретро-палитра (Gruvbox Dark) |
 | `nord` | Холодная арктическая палитра (Nord) |
-| `rose-pine` | Мягкий тёмный (Rosé Pine) |
+| `rose-pine` | Тёмная тема с розовыми акцентами |
 | `light` | Контрастная светлая тема |
-| `terminal` | Нативная 16-цветная палитра твоего терминала |
+| `terminal` | Нативная 16-цветная палитра терминала |
 
 Переменная окружения `NO_COLOR=1` полностью отключает цвета интерфейса.
 
-### Лейауты (5 встроенных)
+### Макеты (5 встроенных)
 
-| Лейаут | Описание |
+| Макет | Описание |
 | :--- | :--- |
-| `native` | Классический сплит: верхняя панель вкладок, таблица, инспектор с превью справа |
+| `native` | Вкладки сверху, таблица с роликами и превью справа |
 | `dashboard` | Боковая панель слева + двухстрочные карточки видео |
 | `cinema` | Двухстрочные карточки + увеличенное превью (`48%` ширины, до `80` колонок) |
-| `power` | Боковая панель с живым списком очереди + блочный прогресс-бар |
+| `power` | Очередь в боковой панели и индикатор воспроизведения из блоков |
 | `minimal` | Минималистичный режим без рамок и заголовков таблицы |
 
 > [!NOTE]
@@ -92,13 +93,21 @@ ytc --print-default-config                        # вывести базовы�
 
 ---
 
-## Полный справочник `[ui]` (`config.toml`)
+## Параметры программы
 
-Старые файлы `config.toml` полностью совместимы. Явные опции в `[ui]` и его подсекциях переопределяют выбранный лейаут.
+Добавьте нужные строки в существующий `config.toml`. Общие параметры должны стоять до первой секции, например `[ui]`. Если секция уже есть, измените её на месте. Явно заданные параметры интерфейса имеют приоритет над макетом.
+
+- `language` задаёт язык интерфейса. `audio_language` задаёт предпочтительный язык аудиодорожки.
+- `quality`, `video_codec` и `audio_language` действуют при просмотре и скачивании. Если подходящей дорожки или кодека нет, ytc пробует доступные варианты. При `stream_protocol = "https"` выбор ограничен HTTPS.
+- Для `download_dir` указывайте абсолютный путь. Символ `~` в TOML не раскрывается. Если пропустить параметр, файлы попадут в `Videos/ytc` внутри домашнего каталога.
+- Чтобы включить мышь, задайте `mouse = true` в `[ui]`. Команда `:reload` перечитывает настройки интерфейса, язык и клавиши. После изменения параметров воспроизведения перезапустите ytc.
 
 ```toml
 language = "auto"              # "auto" | "en" | "ru"
-quality = "1080"               # "best" | "1080" | "720" | "480" | "360"
+quality = "1080"               # "best" или высота, например "720p", "1080", "1440"
+video_codec = "auto"           # "auto" | "h264" | "vp9" | "av1"
+audio_language = "auto"        # "auto" | "ru" | "en" | "pt-BR" ...
+stream_protocol = "auto"       # "auto" | "https"
 audio_only = false
 hide_shorts = true
 search_limit = 25
@@ -108,7 +117,7 @@ sponsorblock = true
 sponsorblock_categories = ["sponsor", "selfpromo", "interaction", "intro", "outro"]
 cookies_from_browser = ""
 proxy = ""
-download_dir = "~/Videos/ytc"
+# download_dir = "/home/alex/Videos/ytc"
 extra_mpv_args = []
 
 [ui]
@@ -163,11 +172,11 @@ notification_duration_ms = 2500
 
 ---
 
-## Свои темы и лейауты
+## Свои темы и макеты
 
 ### Создание своей темы
 
-Создай `~/.config/ytc/themes/berry.toml`. Можно унаследовать любую встроенную или локальную тему и поменять только нужные цвета (`#RRGGBB` или ANSI `0`–`255`):
+Создайте `~/.config/ytc/themes/berry.toml`. Можно унаследовать любую встроенную или локальную тему и поменять только нужные цвета (`#RRGGBB` или ANSI `0`–`255`).
 
 ```toml
 inherits = "catppuccin-mocha"
@@ -186,9 +195,9 @@ bookmark = "#F9E2AF"
 * **Обязательные роли палитры (если нет `inherits`):** `background`, `foreground`, `muted`, `accent`, `secondary`, `border`, `selection_bg`, `selection_fg`, `success`, `warning`, `error`.
 * **Опциональные роли компонентов:** `border_focused`, `progress_filled`, `progress_empty`, `playing`, `bookmark`.
 
-### Создание своего лейаута
+### Создание своего макета
 
-Создай `~/.config/ytc/layouts/ultrawide.toml`, используя секции `[ui]` **без** префикса `ui.`:
+Создайте файл `~/.config/ytc/layouts/ultrawide.toml`. В нём используются параметры интерфейса без префикса `ui.`.
 
 ```toml
 borders = "rounded"
@@ -208,9 +217,9 @@ max_width = 72
 
 ---
 
-## Свои горячие клавиши (`keymap.toml`)
+## Назначение клавиш
 
-Создай `~/.config/ytc/keymap.toml` рядом с `config.toml`, чтобы переназначить любую клавишу режима навигации. Клавиши `1`–`8`, `Esc` и `Ctrl+C` зарезервированы; конфликты клавиш отклоняются при проверке.
+Создайте `keymap.toml` рядом с `config.toml`. Укажите только изменённые действия. Каждый список заменяет стандартные клавиши действия. Например, чтобы сохранить `:` и добавить `F2`, укажите обе клавиши. Клавиши `1`–`8`, `esc` и `ctrl+c` зарезервированы. Одна клавиша не может выполнять два действия.
 
 ```toml
 [video]
@@ -223,13 +232,61 @@ toggle_sidebar = ["\\"]
 ```
 
 <details>
-<summary><b>Полный список доступных действий (см. <code>internal/config/keys.go</code>)</b></summary>
+<summary>Все назначения по умолчанию</summary>
 
-| Группа | Действия | По умолчанию |
-| :--- | :--- | :--- |
-| `[navigation]` | `down`, `up`, `first`, `last`, `search`, `next_tab`, `previous_tab`, `more`, `refresh`, `filter`, `shorts` | `j`/`down`, `k`/`up`, `g`, `G`, `/`, `tab`, `shift+tab`, `L`, `r`, `f`, `H` |
-| `[video]` | `play`, `enqueue`, `enqueue_all`, `remove`, `bookmark`, `subscribe`, `channel`, `download`, `description`, `chapters` | `enter`, `a`, `A`, `x`, `b`, `S`, `c`, `d`, `i`, `C` |
-| `[player]` | `pause`, `seek_backward`, `seek_forward`, `volume_up`, `volume_down`, `next`, `stop`, `quality`, `tracks`, `mode` | `space`, `[`, `]`, `+`/`=`, `-`, `n`, `s`, `Q`, `T`, `m` |
-| `[interface]` | `command_palette`, `toggle_sidebar`, `toggle_preview`, `help`, `quit` | `:`, `\`, `p`, `?`, `q` |
+```toml
+[navigation]
+back = ["alt+left"]
+forward = ["alt+right"]
+down = ["j", "down"]
+up = ["k", "up"]
+first = ["g"]
+last = ["G"]
+search = ["/"]
+next_tab = ["tab"]
+previous_tab = ["shift+tab"]
+more = ["L"]
+refresh = ["r"]
+filter = ["f"]
+shorts = ["H"]
+
+[video]
+select = ["v"]
+select_all = ["V"]
+copy_link = ["y"]
+copy_timestamp = ["Y"]
+play = ["enter"]
+enqueue = ["a"]
+enqueue_all = ["A"]
+remove = ["x"]
+bookmark = ["b"]
+subscribe = ["S"]
+channel = ["c"]
+download = ["d"]
+description = ["i"]
+chapters = ["C"]
+
+[player]
+pause = ["space"]
+seek_backward = ["["]
+seek_forward = ["]"]
+volume_up = ["+", "="]
+volume_down = ["-"]
+next = ["n"]
+stop = ["s"]
+quality = ["Q"]
+tracks = ["T"]
+slower = ["<"]
+faster = [">"]
+normal_speed = ["backspace"]
+mode = ["m"]
+
+[interface]
+command_palette = [":"]
+toggle_sidebar = ["\\"]
+toggle_preview = ["p"]
+help = ["?"]
+quit = ["q"]
+```
 
 </details>

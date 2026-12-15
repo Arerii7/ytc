@@ -1,14 +1,14 @@
-# Customization & Configuration Guide
+# Configuring ytc
 
 **English** | [Русский](customization.ru.md) · [← Back to README](../README.md)
 
-`ytc` supports rich UI customization with built-in themes, layout presets, live previews via the command palette (`:`), custom keymaps, and dotfile-friendly configuration files.
+Use the [command palette](#command-palette) to try a theme or layout. Set playback preferences in [config.toml](#application-settings) and change shortcuts in [keymap.toml](#custom-keybindings).
 
 ---
 
 ## Configuration Files
 
-All configuration lives in `~/.config/ytc/` (or `$XDG_CONFIG_HOME/ytc/`, or next to the file passed to `--config`):
+ytc looks in `~/.config/ytc/` by default, or `$XDG_CONFIG_HOME/ytc/` when set. With `--config`, ytc looks for additional files next to the specified file.
 
 ```text
 ~/.config/ytc/
@@ -37,12 +37,12 @@ ytc --print-default-config                        # print baseline config.toml
 
 ---
 
-## Live Command Palette (`:`)
+## Command palette
 
-Press `Esc` (if focused in search) and press `:` to open the command palette:
+Press `Esc`, then `:`. Start typing a command and press `Enter` to confirm.
 
 * Use `↑` / `↓` (or `Tab` / `Shift+Tab`) to move through commands.
-* **Live theme preview:** highlighting any `theme <name>` item previews its palette immediately without touching disk; `Esc` cancels cleanly.
+* Highlight `theme <name>` to preview its colors. Press `Esc` to return to the previous theme.
 * Type to filter commands (case-insensitive).
 
 | Command | Action |
@@ -55,6 +55,7 @@ Press `Esc` (if focused in search) and press `:` to open the command palette:
 | `toggle preview` | Show or hide the thumbnail preview (shortcut: `p`) |
 | `toggle hints` | Show or hide contextual footer keybinding hints |
 | `toggle mouse` | Enable or disable mouse clicks, scrolling, and clickable timeline |
+| `clear-searches` | Clear local search history |
 | `help` | Open scrollable help overlay (`?`) |
 | `quit` | Quit `ytc` cleanly |
 
@@ -92,13 +93,21 @@ Set `NO_COLOR=1` in your environment to disable all UI colors cleanly.
 
 ---
 
-## Full `[ui]` Reference (`config.toml`)
+## Application settings
 
-Existing `config.toml` files remain 100% compatible. Explicit options in `[ui]` override the selected layout preset.
+Copy individual settings into your existing `config.toml`. Keep general options above the first section, such as `[ui]`. Edit existing sections in place. Explicit UI options override the selected layout.
+
+- `language` sets the interface language. `audio_language` selects a preferred audio track.
+- `quality`, `video_codec` and `audio_language` apply to playback and downloads. If a track or codec is unavailable, ytc tries other formats. Setting `stream_protocol = "https"` restricts all choices to HTTPS.
+- Use an absolute path for `download_dir`. ytc does not expand `~` in TOML. Omit the setting to use `Videos/ytc` under your home directory.
+- Set `mouse = true` in `[ui]` to enable mouse input. Run `:reload` to reload interface settings, language and shortcuts. Restart ytc after changing playback settings.
 
 ```toml
 language = "auto"              # "auto" | "en" | "ru"
-quality = "1080"               # "best" | "1080" | "720" | "480" | "360"
+quality = "1080"               # "best" or a height such as "720p", "1080", "1440"
+video_codec = "auto"           # "auto" | "h264" | "vp9" | "av1"
+audio_language = "auto"        # "auto" | "ru" | "en" | "pt-BR" ...
+stream_protocol = "auto"       # "auto" | "https"
 audio_only = false
 hide_shorts = true
 search_limit = 25
@@ -108,7 +117,7 @@ sponsorblock = true
 sponsorblock_categories = ["sponsor", "selfpromo", "interaction", "intro", "outro"]
 cookies_from_browser = ""
 proxy = ""
-download_dir = "~/Videos/ytc"
+# download_dir = "/home/alex/Videos/ytc"
 extra_mpv_args = []
 
 [ui]
@@ -167,7 +176,7 @@ notification_duration_ms = 2500
 
 ### Creating a Custom Theme
 
-Create `~/.config/ytc/themes/berry.toml`. You can inherit from any built-in or local theme and override only the colors you want (`#RRGGBB` or ANSI `0`–`255`):
+Create `~/.config/ytc/themes/berry.toml`. You can inherit from any built-in or local theme and override only the colors you want (`#RRGGBB` or ANSI `0`–`255`).
 
 ```toml
 inherits = "catppuccin-mocha"
@@ -188,7 +197,7 @@ bookmark = "#F9E2AF"
 
 ### Creating a Custom Layout
 
-Create `~/.config/ytc/layouts/ultrawide.toml` using `[ui]` options **without** the `ui.` prefix:
+Create `~/.config/ytc/layouts/ultrawide.toml` using `[ui]` options **without** the `ui.` prefix.
 
 ```toml
 borders = "rounded"
@@ -208,9 +217,9 @@ max_width = 72
 
 ---
 
-## Custom Keybindings (`keymap.toml`)
+## Custom keybindings
 
-Place `~/.config/ytc/keymap.toml` next to `config.toml` to rebind any navigation-mode shortcut. Reserved keys (`1`–`8`, `esc`, `ctrl+c`) cannot be reassigned, and duplicate bindings are rejected.
+Create `keymap.toml` next to `config.toml`. Include only the actions you want to change. Each list replaces the defaults for that action. To keep `:` and add `F2`, include both. Keys `1`–`8`, `esc` and `ctrl+c` are reserved. Each key can belong to only one action.
 
 ```toml
 [video]
@@ -223,13 +232,61 @@ toggle_sidebar = ["\\"]
 ```
 
 <details>
-<summary><b>All available action names (see <code>internal/config/keys.go</code>)</b></summary>
+<summary>All default bindings</summary>
 
-| Group | Action | Default |
-| :--- | :--- | :--- |
-| `[navigation]` | `down`, `up`, `first`, `last`, `search`, `next_tab`, `previous_tab`, `more`, `refresh`, `filter`, `shorts` | `j`/`down`, `k`/`up`, `g`, `G`, `/`, `tab`, `shift+tab`, `L`, `r`, `f`, `H` |
-| `[video]` | `play`, `enqueue`, `enqueue_all`, `remove`, `bookmark`, `subscribe`, `channel`, `download`, `description`, `chapters` | `enter`, `a`, `A`, `x`, `b`, `S`, `c`, `d`, `i`, `C` |
-| `[player]` | `pause`, `seek_backward`, `seek_forward`, `volume_up`, `volume_down`, `next`, `stop`, `quality`, `tracks`, `mode` | `space`, `[`, `]`, `+`/`=`, `-`, `n`, `s`, `Q`, `T`, `m` |
-| `[interface]` | `command_palette`, `toggle_sidebar`, `toggle_preview`, `help`, `quit` | `:`, `\`, `p`, `?`, `q` |
+```toml
+[navigation]
+back = ["alt+left"]
+forward = ["alt+right"]
+down = ["j", "down"]
+up = ["k", "up"]
+first = ["g"]
+last = ["G"]
+search = ["/"]
+next_tab = ["tab"]
+previous_tab = ["shift+tab"]
+more = ["L"]
+refresh = ["r"]
+filter = ["f"]
+shorts = ["H"]
+
+[video]
+select = ["v"]
+select_all = ["V"]
+copy_link = ["y"]
+copy_timestamp = ["Y"]
+play = ["enter"]
+enqueue = ["a"]
+enqueue_all = ["A"]
+remove = ["x"]
+bookmark = ["b"]
+subscribe = ["S"]
+channel = ["c"]
+download = ["d"]
+description = ["i"]
+chapters = ["C"]
+
+[player]
+pause = ["space"]
+seek_backward = ["["]
+seek_forward = ["]"]
+volume_up = ["+", "="]
+volume_down = ["-"]
+next = ["n"]
+stop = ["s"]
+quality = ["Q"]
+tracks = ["T"]
+slower = ["<"]
+faster = [">"]
+normal_speed = ["backspace"]
+mode = ["m"]
+
+[interface]
+command_palette = [":"]
+toggle_sidebar = ["\\"]
+toggle_preview = ["p"]
+help = ["?"]
+quit = ["q"]
+```
 
 </details>
