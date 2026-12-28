@@ -37,3 +37,24 @@ exit 1
 		t.Fatalf("progress %.1f, error %v", progress, err)
 	}
 }
+
+func TestDownloadTrailingSlashAndLongLine(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("PATH", d)
+	outFile := filepath.Join(d, "video.mkv")
+	// Emit a >70KiB line before the final path to verify scanner buffer >64KiB.
+	script := "#!/bin/sh\n" +
+		"printf 'INFO: %075000d\\n' 0\n" +
+		"echo '[download] 100.0%'\n" +
+		"echo '" + outFile + "'\n"
+	if err := os.WriteFile(filepath.Join(d, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.DownloadDir = d + string(os.PathSeparator)
+	p := New(cfg)
+	got, err := p.Download(context.Background(), models.VideoItem{URL: "https://example.invalid/v"}, false, nil)
+	if err != nil || got != outFile {
+		t.Fatalf("got=%q err=%v, want %q", got, err, outFile)
+	}
+}

@@ -95,7 +95,11 @@ type Model struct {
 	styles                                themeStyles
 	cliTheme, cliLayout                   string
 	commands                              *commandMenu
+	actions                               *actionsMenu
+	qualityMenu                           *qualityMenu
 	helpOffset                            int
+	helpSearch                            bool
+	helpQuery                             string
 	statusUntil                           time.Time
 	subscribed, marked                    map[string]bool
 	spinnerRunning, initialized, searched bool
@@ -376,10 +380,11 @@ func (m *Model) doFetchChannelCmd(channelID, channelName string) tea.Cmd {
 	origin := m.tab
 	seq := m.searchSeq
 	prov := m.prov
+	hideShorts := m.hideShorts
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 20*time.Second)
 		defer cancel()
-		items, err := prov.FetchChannelVideos(ctx, channelID, 25)
+		items, err := prov.FetchChannelVideos(ctx, channelID, 25, hideShorts)
 		return channelDoneMsg{origin: origin, seq: seq, channel: channelName, items: items, err: err}
 	}
 }
@@ -615,7 +620,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) canOpenResults(origin Tab) bool {
-	return m.tab == origin && !m.searchMode && m.details == nil && m.commands == nil && m.tracks == nil && !m.showHelp
+	return m.tab == origin && !m.searchMode && m.details == nil && m.commands == nil && m.actions == nil && m.qualityMenu == nil && m.tracks == nil && !m.showHelp
 }
 
 func (m *Model) busy() bool {
@@ -854,6 +859,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.commands != nil {
 			return m.commandKey(msg)
 		}
+		if m.actions != nil {
+			return m.actionsKey(msg)
+		}
+		if m.qualityMenu != nil {
+			return m.qualityKey(msg)
+		}
 		if m.showHelp {
 			return m.helpKey(msg)
 		}
@@ -923,6 +934,9 @@ func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
 	case "y", "Y":
 		return m, m.copyLink(key == "Y")
 	case "<", ">", "backspace":
+		if m.ctrl == nil {
+			return m, nil
+		}
 		step := map[string]int{"<": -1, ">": 1}[key]
 		speed, err := m.ctrl.AdjustSpeed(step)
 		if err != nil {
@@ -931,6 +945,9 @@ func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
 			m.playerState = m.ctrl.State()
 			m.notify(fmt.Sprintf("%g×", speed))
 		}
+	case "w":
+		m.openActions()
+		return m, nil
 	case ":":
 		return m.openCommands()
 	case "p":
@@ -941,6 +958,11 @@ func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "?":
 		m.showHelp = !m.showHelp
+		if !m.showHelp {
+			m.helpOffset = 0
+			m.helpSearch = false
+			m.helpQuery = ""
+		}
 		return m, nil
 	case "esc":
 		if len(m.chosen.items) > 0 {
@@ -954,6 +976,9 @@ func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
 			m.notify("")
 		}
 		m.showHelp = false
+		m.helpOffset = 0
+		m.helpSearch = false
+		m.helpQuery = ""
 		return m, nil
 	case "/":
 		m.beginSearch()
@@ -1068,6 +1093,26 @@ func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
 		} else {
 			m.reloadLocalTabs()
 			m.notify(m.str.queued + truncate(v.Title, 45))
+		}
+	case "J", "K":
+		if m.tab == TabQueue && m.currentLen() > 1 && m.ctrl != nil {
+			delta := 1
+			if key == "K" {
+				delta = -1
+			}
+			prev := m.cursors[TabQueue]
+			next, err := m.ctrl.MoveInQueueIfUnchanged(prev, delta, m.queueItems)
+			m.reloadLocalTabs()
+			if err == player.ErrQueueChanged {
+				m.clampCursor()
+				m.notify(m.str.queueChanged)
+				return m, nil
+			}
+			m.cursors[TabQueue] = next
+			m.clampCursor()
+			if next != prev {
+				return m, m.schedulePreviewCmd()
+			}
 		}
 	case "x":
 		if m.tab == TabSubscriptions && m.currentLen() > 0 {
@@ -1191,16 +1236,10 @@ func (m *Model) navigate(key string) (tea.Model, tea.Cmd) {
 
 		// Player controls
 	case "Q":
-		quality := nextQuality(m.cfg.Quality)
-		if err := m.ctrl.SetQuality(quality); err != nil {
-			m.notify(m.playerError(err))
-		} else {
-			m.cfg.Quality = quality
-			if m.prov != nil {
-				m.prov.SetQuality(quality)
-			}
-			m.notify(m.str.quality + " " + qualityLabel(quality))
-		}
+		m.setQuality(nextQuality(m.cfg.Quality))
+	case "R":
+		m.openQualityMenu()
+		return m, nil
 	case "T":
 		list, err := m.ctrl.Tracks()
 		if err != nil {

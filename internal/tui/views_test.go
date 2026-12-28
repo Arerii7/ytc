@@ -70,7 +70,19 @@ func TestViewExactDimensions(t *testing.T) {
 				m.searchMode = false
 				m.showHelp = true
 				assertDimensions(t, m)
-				m.showHelp = false
+				m.helpSearch = true
+				m.helpQuery = "скорость"
+				assertDimensions(t, m)
+				m.closeHelp()
+				m.openActions()
+				assertDimensions(t, m)
+				m.actions = nil
+				m.openQualityMenu()
+				assertDimensions(t, m)
+				m.qualityMenu = nil
+				m.openCommands()
+				assertDimensions(t, m)
+				m.commands = nil
 				m.tracks = newTrackMenu(player.TrackList{})
 				assertDimensions(t, m)
 				m.tracks = nil

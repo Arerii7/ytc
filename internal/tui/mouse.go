@@ -20,6 +20,10 @@ func (m *Model) mouse(e tea.MouseMsg) (tea.Model, tea.Cmd) {
 			k.Type = tea.KeyUp
 		}
 		switch {
+		case m.actions != nil:
+			return m.actionsKey(k)
+		case m.qualityMenu != nil:
+			return m.qualityKey(k)
 		case m.showHelp:
 			return m.helpKey(k)
 		case m.tracks != nil:
@@ -33,7 +37,55 @@ func (m *Model) mouse(e tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if e.Action == tea.MouseActionPress && e.Button == tea.MouseButtonRight {
+		if m.actions != nil {
+			m.actions = nil
+			return m, nil
+		}
+		if m.qualityMenu != nil || m.showHelp || m.tracks != nil || m.details != nil {
+			return m, nil
+		}
+		if l.rows.inside(e.X, e.Y) {
+			if len(m.chosen.items) > 0 {
+				m.openActions()
+				return m, nil
+			}
+			i := (e.Y - l.rows.y) / l.rowHeight
+			if i < l.visibleRows() && i+m.offsets[m.tab] < m.currentLen() {
+				m.cursors[m.tab] = i + m.offsets[m.tab]
+				m.openActions()
+				return m, m.schedulePreviewCmd()
+			}
+		}
+		return m, nil
+	}
 	if e.Action != tea.MouseActionPress || e.Button != tea.MouseButtonLeft || m.showHelp {
+		return m, nil
+	}
+	if m.actions != nil {
+		box, start, count := m.actionsBox()
+		if !box.inside(e.X, e.Y) {
+			m.actions = nil
+			return m, nil
+		}
+		i := e.Y - (box.y + l.border)
+		if i >= 0 && i < count && start+i < len(m.actions.items) {
+			m.actions.cursor = start + i
+			return m.actionsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		return m, nil
+	}
+	if m.qualityMenu != nil {
+		box, start, count := m.qualityBox()
+		if !box.inside(e.X, e.Y) {
+			m.qualityMenu = nil
+			return m, nil
+		}
+		i := e.Y - (box.y + l.border)
+		if i >= 0 && i < count && start+i < len(m.qualityMenu.levels) {
+			m.qualityMenu.cursor = start + i
+			return m.qualityKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
 		return m, nil
 	}
 	if m.tracks != nil {

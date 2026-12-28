@@ -14,6 +14,12 @@ func (m *Model) View() string {
 	if m.tracks != nil {
 		return m.renderTrackMenu()
 	}
+	if m.qualityMenu != nil {
+		return m.renderQualityMenu()
+	}
+	if m.actions != nil {
+		return m.renderActionsMenu()
+	}
 	if m.commands != nil {
 		return m.renderCommands()
 	}

@@ -1,5 +1,8 @@
 use crate::innertube::build_agent;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+
+const MAX_SB_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SponsorSegment {
@@ -45,9 +48,15 @@ pub fn fetch_segments(
     let agent = build_agent(proxy, 6)?;
     match agent.get(&url).call() {
         Ok(resp) => {
-            let body = resp
-                .into_string()
+            let mut raw = Vec::new();
+            resp.into_reader()
+                .take(MAX_SB_BYTES + 1)
+                .read_to_end(&mut raw)
                 .map_err(|e| format!("sponsorblock read failed: {e}"))?;
+            if raw.len() as u64 > MAX_SB_BYTES {
+                return Err("sponsorblock response too large".into());
+            }
+            let body = String::from_utf8_lossy(&raw);
             parse_and_merge_segments(&body)
         }
         Err(ureq::Error::Status(404, _)) => Ok(Vec::new()),

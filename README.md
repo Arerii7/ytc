@@ -189,13 +189,14 @@ Tab `2` shows the RSS feed of new uploads; tab `7` lists your subscribed channel
 | `/` · `Alt+←` / `Alt+→` | Focus search · navigate view history (up to 32 views) |
 | `Enter` | Play video, or open channel / playlist |
 | `Space` / `s` | Pause / resume, stop playback |
-| `[` / `]` · `-` / `+` | Seek ±10 seconds · adjust volume ±5 |
+| `[` / `]` or `←` / `→` · `-` / `+` | Seek ±10 seconds · adjust volume ±5 |
 | `a` / `n` | Queue selection · play next queued video |
 | `b` / `d` | Toggle bookmark · download video |
 | `i` / `C` | Open description or chapters (`Enter` plays chapter) |
 | `v` / `V` / `Esc` | Multi-select videos, select all loaded, clear selection |
 | `y` / `Y` | Copy highlighted URL · copy playing URL with timestamp |
-| `:` / `?` / `q` | Command palette, help overlay, quit |
+| `w` / right-click | Context actions menu for the current row or selection |
+| `:` / `Ctrl+P` · `?` / `F1` · `q` | Command palette, searchable help, quit |
 
 <details>
 <summary><b>Full keybindings reference &amp; queue/batch behavior</b></summary>
@@ -210,7 +211,8 @@ Tab `2` shows the RSS feed of new uploads; tab `7` lists your subscribed channel
 | `↑` / `↓` in search | Recall past queries (`↓` past the newest query restores your draft) |
 | `f` / `H` / `L` | Cycle filters, toggle Shorts, load more results |
 | `r` | Refresh RSS in Feed or reload local library data |
-| `:` / `?` / `q` | Command palette, help, quit |
+| `w` / right-click | Context actions menu |
+| `:` / `Ctrl+P` · `?` / `F1` · `q` | Command palette (RU/EN action search), help (`/` to search), quit |
 | `p` / `\` | Toggle preview or sidebar |
 
 | Videos and lists | Action |
@@ -219,18 +221,19 @@ Tab `2` shows the RSS feed of new uploads; tab `7` lists your subscribed channel
 | `i` / `C` | Description or chapters (`Tab` switches sections, `Enter` plays selected chapter) |
 | `c` / `S` | Browse the channel or subscribe |
 | `a` / `A` | Queue the selection or the entire playlist |
+| `J` / `K` | Move a video down or up in the queue (persisted across restarts) |
 | `b` / `d` | Toggle a bookmark or download a video |
-| `x` | Remove from the queue in tab `5` or unsubscribe in tab `7` |
+| `x` / `Delete` | Remove from the queue in tab `5` or unsubscribe in tab `7` |
 | `v` / `V` / `Esc` | Toggle one selection, select all loaded videos, clear selection |
 | `y` / `Y` | Copy the highlighted link or the playing video's link with a timestamp |
 
 | Player | Action |
 | :--- | :--- |
 | `Space` / `s` | Pause or resume, stop |
-| `[` / `]` | Seek backward or forward 10 seconds |
+| `[` / `]` or `←` / `→` | Seek backward or forward 10 seconds |
 | `-` / `+` or `=` | Lower or raise volume by 5 |
 | `<` / `>` / `Backspace` | Change speed in 0.25× steps (0.25× to 3×) or reset to 1× |
-| `Q` / `T` | Cycle quality, choose audio or subtitle tracks |
+| `Q` / `R` / `T` | Cycle quality, open quality picker, choose audio or subtitle tracks |
 | `m` | Toggle audio-only mode for the next playback or download |
 | `n` | Play the first queued video |
 

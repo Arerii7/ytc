@@ -147,3 +147,20 @@ func TestQualityValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadDirHomeExpansion(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("download_dir = '~/Videos/ytc'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, "Videos", "ytc")
+	if cfg.DownloadDir != want {
+		t.Fatalf("download_dir=%q, want %q", cfg.DownloadDir, want)
+	}
+}

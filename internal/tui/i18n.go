@@ -106,6 +106,13 @@ type uiStrings struct {
 	apply            string
 	close            string
 	open             string
+	cancel           string
+	batchBookmark    string
+	actionsTitle     string
+	actionsHint      string
+	qualityTitle     string
+	qualityHint      string
+	helpSearchHint   string
 }
 
 func getStrings(lang string) uiStrings {
@@ -133,7 +140,8 @@ func getStrings(lang string) uiStrings {
 			volume:          "Громк.",
 			hidden:          "Shorts скрыты",
 			hintSearch:      "↑/↓ История   Enter Найти   Esc Отмена",
-			helpHint:        "j/k Прокрутка   PgUp/PgDn Страница   ? / Esc Закрыть",
+			helpHint:        "j/k Прокрутка   / Поиск   ? / Esc Закрыть",
+			helpSearchHint:  "↑/↓ Прокрутка   Enter Готово   Esc Сброс",
 			loaded:          "Настройки обновлены",
 			savedFmt:        "Сохранено · тема %s · компоновка %s",
 			saveError:       "Ошибка сохранения",
@@ -142,6 +150,12 @@ func getStrings(lang string) uiStrings {
 			apply:           "Применить",
 			close:           "Закрыть",
 			open:            "Открыть",
+			cancel:          "Отмена",
+			batchBookmark:   "В закладки",
+			actionsTitle:    "Действия",
+			actionsHint:     "↑↓ выбор · Enter выполнить · Esc закрыть",
+			qualityTitle:    "Качество видео",
+			qualityHint:     "↑↓ выбор · Enter применить · Esc закрыть",
 			shortTabs:       [tabCount]string{"Поиск", "Лента", "Ист.", "Закл.", "Оч.", "Загр.", "Подп.", "Пл."},
 			filters:         [7]string{"Релевантность", "Дата", "Просмотры", "Длинные", "Средние", "Короткие", "Плейлисты"},
 			states:          [4]string{"Ожидание", "Загрузка", "Готово", "Ошибка"},
@@ -171,6 +185,8 @@ func getStrings(lang string) uiStrings {
 				"enter":     "Играть",
 				"a":         "В очередь",
 				"A":         "Весь плейлист в очередь",
+				"J":         "Ниже в очереди",
+				"K":         "Выше в очереди",
 				"x":         "Удалить / отписаться",
 				"b":         "Закладка",
 				"S":         "Подписка",
@@ -186,8 +202,10 @@ func getStrings(lang string) uiStrings {
 				"n":         "Следующее",
 				"s":         "Стоп",
 				"Q":         "Качество",
+				"R":         "Выбрать качество",
 				"T":         "Дорожки",
 				"m":         "Аудио / видео",
+				"w":         "Действия",
 				":":         "Команды",
 				"\\":        "Боковая панель",
 				"p":         "Обложка",
@@ -290,7 +308,8 @@ func getStrings(lang string) uiStrings {
 		volume:          "Vol",
 		hidden:          "Shorts hidden",
 		hintSearch:      "↑/↓ History   Enter Search   Esc Cancel",
-		helpHint:        "j/k Scroll   PgUp/PgDn Page   ? / Esc Close",
+		helpHint:        "j/k Scroll   / Search   ? / Esc Close",
+		helpSearchHint:  "↑/↓ Scroll   Enter Done   Esc Clear",
 		loaded:          "Settings reloaded",
 		savedFmt:        "Saved · theme %s · layout %s",
 		saveError:       "Save failed",
@@ -299,6 +318,12 @@ func getStrings(lang string) uiStrings {
 		apply:           "Apply",
 		close:           "Close",
 		open:            "Open",
+		cancel:          "Cancel",
+		batchBookmark:   "Bookmark",
+		actionsTitle:    "Actions",
+		actionsHint:     "↑↓ move · Enter run · Esc close",
+		qualityTitle:    "Video quality",
+		qualityHint:     "↑↓ move · Enter apply · Esc close",
 		shortTabs:       [tabCount]string{"Search", "Feed", "Hist.", "Saved", "Queue", "DL", "Subs", "List"},
 		filters:         [7]string{"Relevance", "Date", "Views", "Long", "Medium", "Short", "Playlists"},
 		states:          [4]string{"Wait", "Running", "Done", "Error"},
@@ -328,6 +353,8 @@ func getStrings(lang string) uiStrings {
 			"enter":     "Play",
 			"a":         "Queue",
 			"A":         "Queue playlist",
+			"J":         "Move down in queue",
+			"K":         "Move up in queue",
 			"x":         "Remove / unsubscribe",
 			"b":         "Bookmark",
 			"S":         "Subscribe",
@@ -343,8 +370,10 @@ func getStrings(lang string) uiStrings {
 			"n":         "Next",
 			"s":         "Stop",
 			"Q":         "Quality",
+			"R":         "Choose quality",
 			"T":         "Tracks",
 			"m":         "Audio / video",
+			"w":         "Actions",
 			":":         "Commands",
 			"\\":        "Sidebar",
 			"p":         "Preview",

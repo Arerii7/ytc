@@ -112,8 +112,27 @@ func LoadFile(path string, create bool) (Config, error) {
 	if cfg.PreviewProtocol == "" {
 		cfg.PreviewProtocol = "auto"
 	}
+	cfg.DownloadDir = expandHome(cfg.DownloadDir)
 	err = cfg.NormalizeMedia()
 	return cfg, err
+}
+
+func expandHome(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" || path[0] != '~' {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	if strings.HasPrefix(path, "~/") {
+		return filepath.Join(home, path[2:])
+	}
+	return path
 }
 
 var languageTag = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)

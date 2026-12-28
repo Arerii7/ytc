@@ -27,6 +27,20 @@ func nextQuality(q string) string {
 	return levels[0]
 }
 
+func (m *Model) setQuality(quality string) {
+	if m.ctrl != nil {
+		if err := m.ctrl.SetQuality(quality); err != nil {
+			m.notify(m.playerError(err))
+			return
+		}
+	}
+	m.cfg.Quality = quality
+	if m.prov != nil {
+		m.prov.SetQuality(quality)
+	}
+	m.notify(m.str.quality + " " + qualityLabel(quality))
+}
+
 func (m *Model) playerError(err error) string {
 	switch err {
 	case player.ErrNoPlayback:

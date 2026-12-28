@@ -64,3 +64,52 @@ func TestSessionQueueAndSpeed(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueReorderPersistsAcrossRestart(t *testing.T) {
+	db, err := storage.Open(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := NewController(config.Default(), db)
+	defer c.Close()
+	if err := c.RestoreQueue(); err != nil {
+		t.Fatal(err)
+	}
+	c.current = &models.VideoItem{ID: "playing"}
+	c.state.Active = true
+	items := []models.VideoItem{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	if err := c.EnqueueMany(items, false); err != nil {
+		t.Fatal(err)
+	}
+	// Boundary no-op: move first item up.
+	if pos, err := c.MoveInQueueIfUnchanged(0, -1, c.Queue()); err != nil || pos != 0 {
+		t.Fatalf("unexpected boundary move: pos=%d err=%v", pos, err)
+	}
+	// Move first item down twice: [a, b, c] -> [b, a, c] -> [b, c, a].
+	if pos, err := c.MoveInQueueIfUnchanged(0, 1, c.Queue()); err != nil || pos != 1 {
+		t.Fatalf("move down 1: pos=%d err=%v", pos, err)
+	}
+	if pos, err := c.MoveInQueueIfUnchanged(1, 1, c.Queue()); err != nil || pos != 2 {
+		t.Fatalf("move down 2: pos=%d err=%v", pos, err)
+	}
+	// Move last item up: [b, c, a] -> [b, a, c].
+	if pos, err := c.MoveInQueueIfUnchanged(2, -1, c.Queue()); err != nil || pos != 1 {
+		t.Fatalf("move up: pos=%d err=%v", pos, err)
+	}
+	// Stale snapshot must be rejected.
+	if _, err := c.MoveInQueueIfUnchanged(0, 1, items); err != ErrQueueChanged {
+		t.Fatalf("expected ErrQueueChanged, got %v", err)
+	}
+	c.Close()
+
+	restarted := NewController(config.Default(), db)
+	defer restarted.Close()
+	if err := restarted.RestoreQueue(); err != nil {
+		t.Fatal(err)
+	}
+	want := []models.VideoItem{{ID: "b"}, {ID: "a"}, {ID: "c"}}
+	if !slices.Equal(restarted.Queue(), want) {
+		t.Fatalf("restored queue=%v, want %v", restarted.Queue(), want)
+	}
+}

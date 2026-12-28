@@ -2,6 +2,9 @@ use crate::innertube::{build_agent, VideoItem};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashSet;
+use std::io::Read;
+
+const MAX_RSS_BYTES: u64 = 4 * 1024 * 1024;
 
 pub fn fetch_rss_feeds(channel_ids: &[String], proxy: Option<&str>) -> Result<Vec<VideoItem>, String> {
     let clean_ids: Vec<String> = channel_ids
@@ -19,6 +22,8 @@ pub fn fetch_rss_feeds(channel_ids: &[String], proxy: Option<&str>) -> Result<Ve
     let chunk_size = clean_ids.len().div_ceil(max_workers);
 
     let mut all_items: Vec<VideoItem> = Vec::new();
+    let mut succeeded = 0usize;
+    let mut first_err: Option<String> = None;
 
     std::thread::scope(|s| {
         let mut handles = Vec::new();
@@ -26,24 +31,58 @@ pub fn fetch_rss_feeds(channel_ids: &[String], proxy: Option<&str>) -> Result<Ve
             let agent_ref = &agent;
             handles.push(s.spawn(move || {
                 let mut local = Vec::new();
+                let mut ok_count = 0usize;
+                let mut err_msg: Option<String> = None;
                 for cid in chunk {
                     let url = format!("https://www.youtube.com/feeds/videos.xml?channel_id={cid}");
-                    if let Ok(resp) = agent_ref.get(&url).call() {
-                        if let Ok(xml) = resp.into_string() {
-                            local.extend(parse_rss_xml(&xml));
+                    match agent_ref.get(&url).call() {
+                        Ok(resp) => {
+                            let mut raw = Vec::new();
+                            match resp.into_reader().take(MAX_RSS_BYTES + 1).read_to_end(&mut raw) {
+                                Ok(_) if raw.len() as u64 <= MAX_RSS_BYTES => {
+                                    ok_count += 1;
+                                    let xml = String::from_utf8_lossy(&raw);
+                                    local.extend(parse_rss_xml(&xml));
+                                }
+                                Ok(_) => {
+                                    if err_msg.is_none() {
+                                        err_msg = Some("RSS feed too large".to_string());
+                                    }
+                                }
+                                Err(e) => {
+                                    if err_msg.is_none() {
+                                        err_msg = Some(format!("RSS read failed: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if err_msg.is_none() {
+                                err_msg = Some(format!("RSS request failed: {e}"));
+                            }
                         }
                     }
                 }
-                local
+                (local, ok_count, err_msg)
             }));
         }
 
         for h in handles {
-            if let Ok(items) = h.join() {
+            if let Ok((items, ok_count, err_msg)) = h.join() {
+                succeeded += ok_count;
+                if first_err.is_none() {
+                    first_err = err_msg;
+                }
                 all_items.extend(items);
             }
         }
     });
+
+    if succeeded == 0 {
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+    }
 
     // Sort newest first by RFC3339 published date (lexicographic order matches chronological for ISO-8601).
     all_items.sort_by(|a, b| b.published.cmp(&a.published));

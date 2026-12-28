@@ -1,6 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
+static AGENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), ureq::Agent>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct VideoItem {
@@ -21,6 +27,17 @@ pub struct VideoItem {
 }
 
 pub fn build_agent(proxy: Option<&str>, timeout_secs: u64) -> Result<ureq::Agent, String> {
+    let proxy_key = proxy.map(str::trim).unwrap_or("").to_string();
+    let cache = AGENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(agent) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&(proxy_key.clone(), timeout_secs))
+        .cloned()
+    {
+        return Ok(agent);
+    }
+
     let mut builder = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(timeout_secs))
         .timeout_connect(Duration::from_secs(timeout_secs.min(10)))
@@ -28,12 +45,19 @@ pub fn build_agent(proxy: Option<&str>, timeout_secs: u64) -> Result<ureq::Agent
         .timeout_write(Duration::from_secs(timeout_secs))
         .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
 
-    if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
-        let proxy_cfg = ureq::Proxy::new(p).map_err(|e| format!("invalid proxy URL: {e}"))?;
+    if !proxy_key.is_empty() {
+        let proxy_cfg =
+            ureq::Proxy::new(&proxy_key).map_err(|e| format!("invalid proxy URL: {e}"))?;
         builder = builder.proxy(proxy_cfg);
     }
 
-    Ok(builder.build())
+    let agent = builder.build();
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= 8 {
+        guard.clear();
+    }
+    guard.insert((proxy_key, timeout_secs), agent.clone());
+    Ok(agent)
 }
 
 fn filter_to_params(filter: &str) -> Option<&'static str> {
@@ -99,7 +123,15 @@ fn post(endpoint: &str, body: Value, proxy: Option<&str>) -> Result<Value, Strin
         .send_json(body)
         .map_err(|e| format!("innertube {endpoint} request failed: {e}"))?;
 
-    resp.into_json()
+    let mut raw = Vec::new();
+    resp.into_reader()
+        .take(MAX_JSON_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("innertube {endpoint} read failed: {e}"))?;
+    if raw.len() as u64 > MAX_JSON_BYTES {
+        return Err(format!("innertube {endpoint} response too large"));
+    }
+    serde_json::from_slice(&raw)
         .map_err(|e| format!("innertube {endpoint} json parse failed: {e}"))
 }
 

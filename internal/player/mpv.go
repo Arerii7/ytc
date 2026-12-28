@@ -77,6 +77,15 @@ type Controller struct {
 	idleCh           chan struct{}
 }
 
+func socketDir() string {
+	if dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); dir != "" {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+	}
+	return os.TempDir()
+}
+
 func NewController(cfg config.Config, store *storage.Store) *Controller {
 	cfg.SponsorCategories = slices.Clone(cfg.SponsorCategories)
 	cfg.ExtraMpvArgs = slices.Clone(cfg.ExtraMpvArgs)
@@ -84,7 +93,7 @@ func NewController(cfg config.Config, store *storage.Store) *Controller {
 		cfg:         cfg,
 		speed:       1,
 		store:       store,
-		sockPath:    filepath.Join(os.TempDir(), fmt.Sprintf("ytc-mpv-%d-%d.sock", os.Getpid(), nextControllerID.Add(1))),
+		sockPath:    filepath.Join(socketDir(), fmt.Sprintf("ytc-mpv-%d-%d.sock", os.Getpid(), nextControllerID.Add(1))),
 		pendingReqs: make(map[int64]chan ipcReply),
 	}
 }

@@ -58,4 +58,9 @@ func TestStoreCRUD(t *testing.T) {
 	if err != nil || len(bms) != 1 || bms[0].ID != "vid001" {
 		t.Fatalf("unexpected bookmarks: %+v %v", bms, err)
 	}
+
+	var timeout int
+	if err := st.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout < 5000 {
+		t.Fatalf("busy_timeout=%d err=%v", timeout, err)
+	}
 }

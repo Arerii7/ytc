@@ -182,17 +182,17 @@ func (p *Provider) searchYtdlp(ctx context.Context, query, filter string, limit 
 	return p.runFlatList(ctx, args, hideShorts)
 }
 
-func (p *Provider) FetchChannelVideos(ctx context.Context, channelID string, limit int) ([]models.VideoItem, error) {
+func (p *Provider) FetchChannelVideos(ctx context.Context, channelID string, limit int, hideShorts bool) ([]models.VideoItem, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	url := fmt.Sprintf("https://www.youtube.com/channel/%s/videos", channelID)
 	args := append(p.baseYtdlpArgs(), "--flat-playlist", "--playlist-end", strconv.Itoa(limit), "--dump-json", "--no-warnings", url)
-	return p.runFlatList(ctx, args, p.cfg.HideShorts)
+	return p.runFlatList(ctx, args, hideShorts)
 }
 
 func (p *Provider) ResolveURL(ctx context.Context, rawURL string) (models.VideoItem, error) {
-	args := append(p.baseYtdlpArgs(), "--no-playlist", "--dump-json", "--no-warnings", rawURL)
+	args := append(p.baseYtdlpArgs(), "--no-playlist", "--dump-json", "--no-warnings", "--", rawURL)
 	items, err := p.runFlatList(ctx, args, false)
 	if err != nil {
 		return models.VideoItem{}, err
@@ -320,10 +320,14 @@ func (e ytdlpFlatEntry) videoItem() models.VideoItem {
 }
 
 func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOnly bool, onProgress func(float64)) (string, error) {
-	if err := os.MkdirAll(p.cfg.DownloadDir, 0o755); err != nil {
+	dir := filepath.Clean(p.cfg.DownloadDir)
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("download directory: %w", err)
 	}
-	outTpl := filepath.Join(p.cfg.DownloadDir, "%(title).120s [%(id)s].%(ext)s")
+	outTpl := filepath.Join(dir, "%(title).120s [%(id)s].%(ext)s")
 	args := append(p.baseYtdlpArgs(),
 		"--newline",
 		"--no-playlist",
@@ -355,8 +359,10 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 
 	stopClose := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	defer stopClose()
+	dirPrefix := dir + string(os.PathSeparator)
 	var finalPath, diagnostic, lastLine string
 	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if m := progressRegex.FindStringSubmatch(line); len(m) == 2 {
@@ -365,8 +371,8 @@ func (p *Provider) Download(ctx context.Context, video models.VideoItem, audioOn
 			}
 			continue
 		}
-		if strings.HasPrefix(line, p.cfg.DownloadDir) {
-			finalPath = line
+		if cleaned := filepath.Clean(line); strings.HasPrefix(cleaned, dirPrefix) {
+			finalPath = cleaned
 		} else if line != "" {
 			lastLine = line
 			if strings.HasPrefix(line, "ERROR:") {

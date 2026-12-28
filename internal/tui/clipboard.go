@@ -36,6 +36,10 @@ func linkAt(raw string, seconds int) string {
 func (m *Model) copyLink(timestamp bool) tea.Cmd {
 	raw, seconds := "", -1
 	if timestamp {
+		if m.ctrl == nil {
+			m.notify(m.str.noPlayback)
+			return nil
+		}
 		var err error
 		raw, seconds, err = m.ctrl.CurrentLink()
 		if err != nil {

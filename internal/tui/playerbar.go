@@ -110,18 +110,7 @@ func (m *Model) footer(l layout) []string {
 }
 
 func (m *Model) hint(key string) string {
-	label := m.str.actions[key]
-	if key == "enter" {
-		v, _ := m.selectedVideo()
-		if v.IsPlaylist || m.tab == TabSubscriptions {
-			label = m.str.open
-		}
-	}
-	name := m.key(key)
-	if name == "enter" || name == "tab" || name == "space" {
-		name = strings.ToUpper(name[:1]) + name[1:]
-	}
-	return m.paint("accent", name) + " " + m.paint("muted", label)
+	return m.paint("accent", m.displayKey(key)) + " " + m.paint("muted", m.actionLabel(key))
 }
 
 func (m *Model) hints() string {
@@ -131,35 +120,90 @@ func (m *Model) hints() string {
 	if m.details != nil {
 		return m.str.detailHint
 	}
-	keys := []string{"/", "enter", "v", "a", "b", "i", "?", "C", "T", "space", ":"}
-	switch m.tab {
-	case TabQueue:
-		keys = []string{"enter", "x", "n", "space", "?"}
-	case TabSubscriptions:
-		keys = []string{"enter", "x", "r", "/", "?"}
-	case TabPlaylist:
-		keys = []string{"enter", "a", "A", "i", "?"}
-	}
-	if v, ok := m.selectedVideo(); ok && v.IsPlaylist {
-		keys = []string{"enter", "A", "/", "?"}
-	}
-	if m.currentLen() == 0 {
-		keys = []string{"/", "tab", ":", "?"}
-	}
 	if m.pendingPlaylist != nil {
 		return m.str.openingPlaylist
 	}
-	if len(m.chosen.items) > 0 {
-		keys = []string{"a", "b", "d", "esc"}
+	avail := max(0, m.width-1)
+	if n := len(m.chosen.items); n > 0 {
+		badge := m.paint("accent", fmt.Sprintf(m.str.selectedFmt, n))
+		return m.packHints([]string{badge}, []string{"a", "b", "d"}, m.hint("esc"), avail)
 	}
-	var parts []string
-	used := 1
-	for _, key := range keys {
-		hint := m.hint(key)
-		if used+width(hint) <= m.width {
-			used += width(hint) + 3
-			parts = append(parts, hint)
+	var keys []string
+	if m.currentLen() == 0 {
+		switch m.tab {
+		case TabFeed:
+			keys = []string{"r", "/", "tab", ":"}
+		case TabSubscriptions:
+			keys = []string{"/", "r", "tab", ":"}
+		default:
+			keys = []string{"/", "tab", ":"}
 		}
+	} else {
+		switch m.tab {
+		case TabQueue:
+			if len(m.queueItems) > 1 {
+				keys = []string{"enter", "J", "K", "x", "n", "w", "space"}
+			} else {
+				keys = []string{"enter", "x", "n", "w", "space"}
+			}
+		case TabSubscriptions:
+			keys = []string{"enter", "x", "w", "r", "/"}
+		case TabPlaylist:
+			keys = []string{"enter", "a", "A", "w", "v", "i"}
+		case TabFeed:
+			keys = []string{"enter", "a", "b", "r", "w", "v", "i"}
+		case TabDownloads:
+			keys = []string{"enter", "d", "w", "y", "r"}
+		case TabHistory, TabBookmarks:
+			keys = []string{"enter", "a", "b", "d", "w", "v", "i"}
+		default:
+			if v, ok := m.selectedVideo(); ok && v.IsPlaylist {
+				keys = []string{"enter", "A", "w", "/"}
+			} else {
+				keys = []string{"enter", "a", "b", "w", "/", "v", "i", "C", ":"}
+			}
+		}
+		if m.playerState.Active && m.tab != TabQueue {
+			keys = append(keys, "space")
+		}
+	}
+	return m.packHints(nil, keys, m.hint("?"), avail)
+}
+
+func (m *Model) packHints(prefix []string, keys []string, tail string, avail int) string {
+	const sep = 3
+	var parts []string
+	used := 0
+	for _, p := range prefix {
+		w := width(p)
+		if len(parts) > 0 {
+			w += sep
+		}
+		if used+w > avail {
+			break
+		}
+		used += w
+		parts = append(parts, p)
+	}
+	tailW := width(tail)
+	includeTail := tail != "" && (len(parts) == 0 && tailW <= avail || len(parts) > 0 && used+sep+tailW <= avail)
+	for _, key := range keys {
+		h := m.hint(key)
+		add := width(h)
+		if len(parts) > 0 {
+			add += sep
+		}
+		needTail := 0
+		if includeTail {
+			needTail = tailW + sep
+		}
+		if used+add+needTail <= avail {
+			used += add
+			parts = append(parts, h)
+		}
+	}
+	if includeTail {
+		parts = append(parts, tail)
 	}
 	return strings.Join(parts, "   ")
 }

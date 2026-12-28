@@ -47,9 +47,17 @@ pub fn render_preview_from_url(
     if width > 512 || height > 256 {
         return Err("preview dimensions too large".into());
     }
-    let bytes = load_or_fetch_bytes(url, cache_key, cache_dir, proxy)?;
-    let img = image::load_from_memory(&bytes)
-        .map_err(|e| format!("thumbnail decode failed: {e}"))?;
+    let (bytes, from_cache) = load_or_fetch_bytes(url, cache_key, cache_dir, proxy)?;
+    let img = match image::load_from_memory(&bytes) {
+        Ok(img) => img,
+        Err(_) if from_cache => {
+            remove_cached_file(cache_key, cache_dir);
+            let fresh = fetch_and_cache_bytes(url, cache_key, cache_dir, proxy)?;
+            image::load_from_memory(&fresh)
+                .map_err(|e| format!("thumbnail decode failed: {e}"))?
+        }
+        Err(e) => return Err(format!("thumbnail decode failed: {e}")),
+    };
     let cropped = crop_black_bars(&img);
 
     let proto = resolve_protocol(protocol);
@@ -146,30 +154,49 @@ fn sanitize_key(key: &str) -> String {
         .collect()
 }
 
+fn cache_file_path(cache_key: &str, cache_dir: &str) -> Option<PathBuf> {
+    if cache_dir.trim().is_empty() || cache_key.trim().is_empty() {
+        return None;
+    }
+    Some(Path::new(cache_dir).join(format!("{}.img", sanitize_key(cache_key))))
+}
+
+fn remove_cached_file(cache_key: &str, cache_dir: &str) {
+    if let Some(path) = cache_file_path(cache_key, cache_dir) {
+        let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn load_or_fetch_bytes(
     url: &str,
     cache_key: &str,
     cache_dir: &str,
     proxy: Option<&str>,
-) -> Result<Vec<u8>, String> {
-    let cache_path: Option<PathBuf> = if !cache_dir.trim().is_empty() && !cache_key.trim().is_empty() {
-        let dir = Path::new(cache_dir);
-        let _ = fs::create_dir_all(dir);
-        let path = dir.join(format!("{}.img", sanitize_key(cache_key)));
+) -> Result<(Vec<u8>, bool), String> {
+    use std::io::Read;
+    if let Some(path) = cache_file_path(cache_key, cache_dir) {
         let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(file) = fs::File::open(&path) {
             let mut data = Vec::new();
             if file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut data).is_ok()
-                && !data.is_empty() && data.len() as u64 <= MAX_IMAGE_BYTES
+                && !data.is_empty()
+                && data.len() as u64 <= MAX_IMAGE_BYTES
             {
-                return Ok(data);
+                return Ok((data, true));
             }
         }
-        Some(path)
-    } else {
-        None
-    };
+    }
+    Ok((fetch_and_cache_bytes(url, cache_key, cache_dir, proxy)?, false))
+}
 
+fn fetch_and_cache_bytes(
+    url: &str,
+    cache_key: &str,
+    cache_dir: &str,
+    proxy: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     let agent = build_agent(proxy, 10)?;
     let resp = agent
         .get(url)
@@ -177,7 +204,6 @@ fn load_or_fetch_bytes(
         .map_err(|e| format!("thumbnail fetch failed: {e}"))?;
 
     let mut data = Vec::with_capacity(64 * 1024);
-    use std::io::Read;
     resp.into_reader()
         .take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut data)
@@ -186,10 +212,22 @@ fn load_or_fetch_bytes(
     if data.len() as u64 > MAX_IMAGE_BYTES {
         return Err("thumbnail too large".into());
     }
-    if let Some(path) = cache_path {
+    if let Some(path) = cache_file_path(cache_key, cache_dir) {
         let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = fs::write(&path, &data);
         if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+            let tmp = parent.join(format!(
+                ".{}.{}.tmp",
+                sanitize_key(cache_key),
+                std::process::id()
+            ));
+            if fs::write(&tmp, &data).is_ok() {
+                if fs::rename(&tmp, &path).is_err() {
+                    let _ = fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = fs::remove_file(&tmp);
+            }
             prune_cache(parent);
         }
     }
@@ -462,7 +500,7 @@ mod tests {
     fn test_crop_black_bars() {
         let mut img = RgbImage::new(480, 360);
         for (x, y, p) in img.enumerate_pixels_mut() {
-            if y < 45 || y >= 315 {
+            if !(45..315).contains(&y) {
                 *p = Rgb([0, 0, 0]);
             } else {
                 *p = Rgb([(x % 255) as u8, 180, 200]);

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.1
+
+- Add a context action menu (`w` or right-click when mouse support is enabled) for the highlighted video, channel, playlist, or multi-selection.
+- Expand the command palette (`:` or `Ctrl+P`) with context-aware actions, `quality <level>` commands, and bilingual Russian/English search.
+- Add a quality picker modal (`R`), help search (`/` inside `?` / `F1`), and persistent queue reordering (`J` / `K`).
+- Make bottom hints adapt to the active tab, selection count, narrow terminal widths, and custom `keymap.toml` bindings.
+- Add convenience defaults: `←`/`→` for seeking, `Delete` to remove from queue or unsubscribe, `F1` for help, and `Ctrl+P` for the command palette.
+- Harden SQLite locking and transactions, download directory handling (`~/` expansion, long output lines), RSS network error reporting, atomic thumbnail caching, HTTP keep-alive reuse in `ytcore`, and `XDG_RUNTIME_DIR` for mpv IPC sockets.
+
 ## v0.4.0
 
 - Go back and forward through searches, channels, playlists and tabs. Returning restores the previous results and scroll position.

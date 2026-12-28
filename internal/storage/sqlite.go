@@ -60,6 +60,7 @@ func (s *Store) Close() error {
 
 func (s *Store) migrate() error {
 	const schema = `
+	PRAGMA busy_timeout=5000;
 	PRAGMA journal_mode=WAL;
 	CREATE TABLE IF NOT EXISTS search_history (
         id INTEGER PRIMARY KEY,
@@ -216,10 +217,34 @@ func (s *Store) IsSubscribed(channelID string) bool {
 }
 
 func (s *Store) ToggleSubscription(channelID, channelName string) (bool, error) {
-	if s.IsSubscribed(channelID) {
-		return false, s.RemoveSubscription(channelID)
+	if channelID == "" {
+		return false, nil
 	}
-	return true, s.AddSubscription(channelID, channelName)
+	if channelName == "" {
+		channelName = channelID
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM subscriptions WHERE channel_id = ?`, channelID).Scan(&count); err != nil {
+		return false, err
+	}
+	if count > 0 {
+		if _, err := tx.Exec(`DELETE FROM subscriptions WHERE channel_id = ?`, channelID); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO subscriptions (channel_id, channel_name, added_at)
+		VALUES (?, ?, ?)`,
+		channelID, channelName, time.Now().Unix()); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 func (s *Store) ListSubscriptions() ([]models.Subscription, error) {
@@ -246,25 +271,33 @@ func (s *Store) ToggleBookmark(v models.VideoItem) (bool, error) {
 	if v.ID == "" {
 		return false, nil
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
 	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(1) FROM bookmarks WHERE video_id = ?`, v.ID).Scan(&count); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM bookmarks WHERE video_id = ?`, v.ID).Scan(&count); err != nil {
 		return false, err
 	}
-	if count > 0 {
-		_, err := s.db.Exec(`DELETE FROM bookmarks WHERE video_id = ?`, v.ID)
-		if err == nil {
-			s.bookmarkVersion.Add(1)
+	added := count == 0
+	if !added {
+		if _, err := tx.Exec(`DELETE FROM bookmarks WHERE video_id = ?`, v.ID); err != nil {
+			return false, err
 		}
+	} else {
+		if _, err := tx.Exec(`
+			INSERT INTO bookmarks (video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url, added_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			v.ID, v.Title, v.Channel, v.ChannelID, v.Duration, v.DurationSec, v.Thumbnail, v.URL, time.Now().Unix()); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	_, err := s.db.Exec(`
-		INSERT INTO bookmarks (video_id, title, channel, channel_id, duration, duration_sec, thumbnail, url, added_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		v.ID, v.Title, v.Channel, v.ChannelID, v.Duration, v.DurationSec, v.Thumbnail, v.URL, time.Now().Unix())
-	if err == nil {
-		s.bookmarkVersion.Add(1)
-	}
-	return true, err
+	s.bookmarkVersion.Add(1)
+	return added, nil
 }
 
 func (s *Store) ListBookmarks() ([]models.VideoItem, error) {

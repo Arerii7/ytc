@@ -43,6 +43,21 @@ func (c *Controller) PlayQueued(index int, displayed []models.VideoItem, audioOn
 	return c.playQueuedLocked(index, audioOnly)
 }
 
+func (c *Controller) MoveInQueueIfUnchanged(index, delta int, displayed []models.VideoItem) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !slices.Equal(c.queue, displayed) {
+		return index, ErrQueueChanged
+	}
+	target := index + delta
+	if delta == 0 || index < 0 || index >= len(c.queue) || target < 0 || target >= len(c.queue) {
+		return index, nil
+	}
+	c.queue[index], c.queue[target] = c.queue[target], c.queue[index]
+	c.queueChangedLocked()
+	return target, nil
+}
+
 // playLocked may release the mutex while waiting for mpv. Only consume
 // the requested item if it still occupies the same queue position.
 func (c *Controller) playQueuedLocked(index int, audioOnly bool) error {
